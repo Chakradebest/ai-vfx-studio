@@ -68,20 +68,33 @@ The same dolly without a mask is rated *poor* with a warning. A blank clip fails
 
 ## Do still objects stay put?
 
-This is what counts in the end, and until 0.1.3 it was not tested directly. Still markers are placed on real surfaces by clicking, the shot is rendered with
+This is what counts in the end, and until 0.1.4 it was not tested directly. Still markers are placed on real surfaces by clicking, the shot is rendered with
 the add-on's compositing, and the markers are found again in the finished pictures.
 
 | Footage | Result |
 |---|---|
-| Generated, plain and distorted lens, floor, walls and crate (`tests/blender`, Blender 5.0 and 4.2) | median 0.1 px, largest 0.3 px of 960 |
+| Generated, plain and distorted lens, floor, walls and crate (`tests/blender`, Blender 5.0 and 4.2) | median 0.1 px, largest 0.7 px of 960 |
 | Rendered courtyard, whole floor, 144 frames (`examples/plaza`) | median 0.05 px, largest 0.26 px of 1280 |
 | Generated walk, orbit and dolly shots where the floor is in view | median 0.02 to 0.07 px, largest 0.6 px of 960 |
-| 4K drone flight, spots on streets, lawns and buildings, up to 240 frames later | median 2 to 3 px of 3840. About a fifth differ by over 10 px, mostly on edges of roofs, fences and roads, where no single distance exists |
+| 4K drone flight, spots the add-on is sure about, 60 to 240 frames later | median 0.9 to 2.2 px of 3840; 3 to 12% differ by over 10 px |
+| 4K drone flight, spots it calls unclear, 60 to 240 frames later | median 2.6 to 4.7 px of 3840; 15 to 37% differ by over 10 px |
 
 The test found two faults. The floor was slightly tilted or too high (up to 1.5 px of slip), and missed when little of it was in view. Floor detection was
 rewritten. And in a shot with only 6 tracked points on the floor, the studio silently guessed a floor 28 cm too high, on which objects slid by up to 42 px.
 There is still no floor to be found in that shot, but the studio and the add-on now say so, and *Place on footage* works without one. In 120 generated scenes
 without any floor in view, a floor was wrongly reported in 2.
+
+**Where a click lands.** One lucky click per surface proves little: on macOS an object on a narrow box side drifted 2.2 px while Windows passed. So thousands of
+clicks were tried on every surface of eight generated shots, four of them never used for tuning. Share of clicks that end up more than 2 px off:
+
+| Clicks | First version | Now | Now, when the add-on is sure |
+|---|---|---|---|
+| Four unseen shots, at least 25 px from an edge, all points | 2.2% | 0.2% | |
+| Four unseen shots, at least 25 px from an edge, also with 25 to 50% of the points removed | 4.1% | 0.9% | 0.3% |
+| Four unseen shots, at least 14 px from an edge, also with 25 to 50% of the points removed | 10.7% | 3.5% | 0.6% |
+
+Right beside an edge the points alone cannot always tell which surface was meant. The add-on then says it is not certain. `tests/integration/test_placement.py`
+repeats this check on every system.
 
 ## Blender 5.0.1 and 4.2.16
 

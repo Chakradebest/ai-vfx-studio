@@ -31,5 +31,6 @@ Made 2026-12-23 on the machine described in `docs/environment.md`.
 16. **The floor is the level plane with nothing beneath it.** Counting points alone failed when little floor was in view and preferred roofs from the air.
    Up comes from the cameras' right axes, which stay level however far the camera looks down.
 17. **Clicking places objects.** A wrong distance looks exactly like bad tracking. The add-on therefore finds the surface under a click: the known floor,
-   unless tracked points of something nearer enclose the click.
+   unless tracked points of something nearer explain the click better. All surfaces around the click are compared, and a nearer one whose points enclose it
+   hides those behind. When a second surface is nearly as likely, the answer is marked unsure.
 18. **Analytics:** none. PostHog was optional and nothing in the application needs it.

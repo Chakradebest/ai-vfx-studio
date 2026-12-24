@@ -20,7 +20,7 @@ unchanged. A newer major version is refused with a message; older minor versions
 ## Conventions
 
 - World: right-handed, Z up. Units are meters when `scene.metric` is true, otherwise arbitrary.
-- `scene.floor` (optional, since 0.1.3) is true when Z = 0 is a floor found in the footage or set by the user. When false, Z = 0 is only a guess.
+- `scene.floor` (optional, since 0.1.4) is true when Z = 0 is a floor found in the footage or set by the user. When false, Z = 0 is only a guess.
 - `matrix_world`: camera to world, row-major, for column vectors. Camera axes: x right, y up, looking along -Z (Blender).
 - Pixels: (0, 0) is the top-left corner of the image, the center of the first pixel is (0.5, 0.5), y down.
 - Projection of a camera-space point: `u = cx - fx * x / z`, `v = cy + fy * y / z` (z is negative ahead of the camera).

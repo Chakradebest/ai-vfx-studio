@@ -37,7 +37,7 @@ try:
         return (frame[3] + (frame[0] - frame[3]) * x + (frame[2] - frame[3]) * y) - eye
 
     for k, (u, v) in enumerate(want["clicks"]):
-        at, normal, kind = surface.surface_at(xyz, eye, ray(u, v), importer.has_floor(man))
+        at, normal, kind, _ = surface.surface_at(xyz, eye, ray(u, v), importer.has_floor(man))
         res["kinds"].append(kind)
         bpy.ops.mesh.primitive_uv_sphere_add(radius=float(np.linalg.norm(at - np.array(eye))) * 0.0075, location=at, segments=24, ring_count=12)
         m = bpy.data.materials.new("m%d" % k)
@@ -51,7 +51,7 @@ try:
     # The operator's own function, on a normal object: it must stand on the surface and keep a sensible size.
     bpy.ops.mesh.primitive_cube_add(size=1, location=(3, -2, 9))
     cube = bpy.context.object
-    res["placed"] = importer.place(bpy.context, cube, eye, ray(*want["clicks"][0]))
+    res["placed"], _ = importer.place(bpy.context, cube, eye, ray(*want["clicks"][0]))
     foot = min((cube.matrix_world @ Vector(b)).z for b in cube.bound_box)
     res["foot"], res["size"] = foot, max(cube.dimensions) / (cube.location - eye).length
     importer.shadow_floor(bpy.context, man, cube)

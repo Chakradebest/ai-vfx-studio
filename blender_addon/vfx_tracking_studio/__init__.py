@@ -229,17 +229,20 @@ class VFXTS_OT_place(bpy.types.Operator):
         origin = view3d_utils.region_2d_to_origin_3d(self.region, r3d, xy)
         direction = view3d_utils.region_2d_to_vector_3d(self.region, r3d, xy)
         try:
-            kind = importer.place(context, context.active_object, origin, direction)
+            hit = importer.place(context, context.active_object, origin, direction)
         except exchange.ManifestError as e:
             self.report({"ERROR"}, "; ".join(e.problems))
             return self._end(context, {"CANCELLED"})
-        if kind is None:
+        if hit is None:
             self.report({"WARNING"}, "There are no tracked points here. Click nearer to some dots")
             return {"RUNNING_MODAL"}
+        kind, sure = hit
         text = {"floor": "Standing on the floor", "surface": "Standing on the surface", "point": "Placed at the distance of the nearest tracked point"}[kind]
         if context.active_object.animation_data and context.active_object.animation_data.action:
             text += ". It has an animation of its own, which can still move it"
-        self.report({"INFO"}, text)
+        if not sure and kind != "point":
+            text += ". Not certain, there is another surface close by. If the object slides, place it again farther from the edge"
+        self.report({"INFO"} if sure else {"WARNING"}, text)
         return self._end(context, {"FINISHED"})
 
     def _end(self, context, result):

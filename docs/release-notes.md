@@ -4,6 +4,7 @@ floor was often a little off, and silently guessed when it could not be seen, wh
 - **Better floor detection.** On generated shots where the floor is in view, still objects now stay within a fraction of a pixel. When no floor can be found,
   the app and the add-on say so.
 - **Place on footage**, new in the Blender add-on: click a spot in your video and the object stands on the real surface there, at the right distance.
+  Right beside an edge it can be unclear which surface you mean. The add-on then tells you.
 - **Add shadow on the ground**, also new: the object casts its shadow on the footage.
 - **Sensible size for drone shots.** The scene is no longer scaled as if the drone were held at 1.6 m.
 - **New tutorial** in Help. Its objects stand still, so you can see that they are locked.

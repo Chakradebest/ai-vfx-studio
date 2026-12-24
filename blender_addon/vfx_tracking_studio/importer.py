@@ -288,7 +288,7 @@ def _corners(ob):
 
 
 def place(context, ob, origin, direction):
-    """Set an object down on the real surface along a view ray. Returns the kind of surface, or None without tracked points there."""
+    """Set an object down on the real surface along a view ray. Returns (kind of surface, sure), or None without tracked points there."""
     man, root = exchange.load(bpy.path.abspath(context.scene.vfxts.path))
     if not man.get("points"):
         raise exchange.ManifestError(["This export has no point cloud. Turn on Point cloud in the studio and export again."])
@@ -299,7 +299,7 @@ def place(context, ob, origin, direction):
     hit = surface.surface_at(xyz, origin, direction, has_floor(man))
     if hit is None:
         return None
-    position, normal, kind = hit
+    position, normal, kind, sure = hit
     # Scenes without a measured scale can be tiny or huge. An object that would fill the view is made a sensible size.
     size, away = max(ob.dimensions), float(np.linalg.norm(position - np.array(origin)))
     if size > 0.45 * away or (0 < size < 0.004 * away):
@@ -309,7 +309,7 @@ def place(context, ob, origin, direction):
     m.translation = m.translation + Vector(surface.rest_on(_corners(ob), position, normal))
     ob.matrix_world = m
     context.view_layer.update()
-    return kind
+    return kind, sure
 
 
 def shadow_floor(context, man, ob):

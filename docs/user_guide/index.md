@@ -66,7 +66,7 @@ your own objects stay as they are.
 
 **Placing objects so they stay locked.** An object slides when it is at the wrong distance, even if the camera is solved perfectly. Select it, press
 **Place on footage** and click the surface where it should stand: floor, roof, wall or table. The add-on finds the real surface from the tracked points
-around the click. Click on the surface, not on its edge. **Add shadow on the ground** shows the object's shadow on the footage in Cycles.
+around the click. Click on the surface, not on its edge. When two surfaces are possible, the add-on says that it is not certain. **Add shadow on the ground** shows the object's shadow on the footage in Cycles.
 
 Under **Occlusion**:
 
