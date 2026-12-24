@@ -162,6 +162,5 @@ def run_benchmark(ctx: JobContext | None = None, quick: bool = True, report: Pat
     out = {"created": time.strftime("%Y-%m-%d %H:%M"), "input": {"width": 3840, "height": 2160, "fps": 240, "frames": n, "codec": "hevc", "preset": "balanced"},
            "environment": environment(), "rows": rows}
     f = report or app_home() / "benchmark" / f"report_{time.strftime('%Y%m%d_%H%M%S')}.json"
-    out["file"] = str(f)
     write_json(f, out)
-    return out
+    return {**out, "file": str(f)}

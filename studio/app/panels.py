@@ -184,7 +184,7 @@ class TrackingPanel(Panel):
                               ("22.3", "APS-C Canon, 22.3 mm"), ("17.3", "Micro Four Thirds, 17.3 mm"), ("13.2", "1 inch, 13.2 mm"),
                               ("9.8", "Phone main camera, 9.8 mm")], lambda v: v and self.sensor.setValue(float(v)))
         self.dist = combo([("auto", "Estimate"), ("none", "None"), ("full", "Strong, two terms")], lambda v: c("distortion", v))
-        self.shutter = combo([("auto", "Correct it, fit the picture"), ("path", "Correct it, true camera path"), ("off", "Off")], lambda v: c("rolling_shutter", v))
+        self.shutter = combo([("auto", "Fit the picture"), ("path", "True camera path"), ("off", "Ignore")], lambda v: c("rolling_shutter", v))
         self.shutter.setToolTip("Phones and most cameras read the picture row by row, which bends fast movement.\n"
                                 "Fit the picture: 3D objects stick best to the footage. True camera path: smoother and more exact in space.")
         self.profile = combo([("", "None")], self._profile)
