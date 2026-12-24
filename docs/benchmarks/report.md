@@ -21,6 +21,8 @@ Raw data with all versions: [results.json](results.json). Repeat with `uv run py
 Another program used the GPU during this run, so expect somewhat better numbers on an idle machine. Tracking was 355 frames/s before drift correction
 was added; real footage needs it.
 
+**Real 4K drone clip** (30 fps, 2,755 frames, H.264 at 100 Mbit/s): tracking 32 s, solving 20 s.
+
 **Long shot** (960 × 540, 240 fps, 9,600 frames, 483 keyframes, measured before drift correction): tracking 22 s, solving 97 s, 0.7 GB for solving.
 
 **Ten minutes of 4K 240 fps (144,000 frames)** was not run. From the measured rates: about 11 minutes of tracking, plus solving, which grows with

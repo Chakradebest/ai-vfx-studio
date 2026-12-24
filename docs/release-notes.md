@@ -16,7 +16,7 @@ faster (2.3 GB).
 **New look:** liquid glass that bends what is behind it, 31 themes, six app icons, a new main icon, soft water and glass sounds, and a drop that flows to the
 selected tool. Everything can be changed or turned off under *Look*. Tracking is unchanged from 0.1.0.
 
-**Known limits:** tested on real handheld footage at 640 × 480 and on generated footage up to 4K, not yet on phone, drone or action camera clips. No
+**Known limits:** tested on real handheld footage and a 4K drone flight, not yet on phone or action camera clips. No
 AMD or Intel GPU was tested. Very long walks can drift. See the [verification report](https://github.com/Chakradebest/ai-vfx-studio/blob/main/docs/verification.md).
 
 Licensed under GPL-3.0-or-later. Checksums are in `SHA256SUMS.txt`.

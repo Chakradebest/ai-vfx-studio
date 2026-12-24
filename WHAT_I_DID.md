@@ -70,3 +70,10 @@ I created a Git repository here, but committed nothing.
 2. **macOS and Linux.** Removed the parts that needed Windows, bundled FFmpeg, and set up automatic tests and packages for all three systems.
 3. **Blender.** A button installs the add-on. Checked an object placed in real footage.
 4. **Open source** under GPL-3.0-or-later, with builds on the GitHub releases page.
+
+## Third round: installers and design
+
+1. **Installers.** A setup program for Windows and a `.deb` package for Ubuntu and Debian, next to the Mac `.dmg`. GitHub installs each one, runs a whole
+   project with it, and removes it again where that applies, on every change.
+2. **Design.** Studied Sorty, AeroFlow and Jack and adapted their themes, glass, motion and sounds, with credit. New icon, five alternatives.
+3. **Drone test.** A 92 second 4K drone flight: tracked and solved in under a minute, and the full circle closes to about 0.05% of the path.

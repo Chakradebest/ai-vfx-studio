@@ -29,6 +29,20 @@ case, 10%, moves almost without turning, which hides the focal length. Enter the
 
 *Frames 60, 110 and 150 of "freiburg1_desk" by J. Sturm et al., CC BY 4.0, with a red cone added in Blender 5.0.*
 
+### 4K drone flight
+
+A 92 second drone shot, 3840 × 2160 at 30 fps, flying a full circle around a building with traffic below. No true path is known, but the drone returns to its
+start, so the first and last frames show the same features. Import, tracking and solving took 53 seconds with default settings on the development machine.
+
+| Check | Result |
+|---|---|
+| Frames solved | 2,755 of 2,755, rated *good* |
+| Image error | median 0.44 px, RMS 1.2 px, at full 4K |
+| Same features in the first and last frame after the full circle | median 10 px apart (0.26% of the width), about 0.05% of the flight path |
+| Object placed on the roof in Blender | stayed on its spot in all six views checked, first and last alike |
+
+The export wrote a straightened 4K copy of the footage in 113 seconds.
+
 ## Generated footage with exact ground truth
 
 960 × 540 clips of 60 frames unless noted. Position error is the largest over all frames, after similarity alignment.
@@ -78,6 +92,6 @@ The same dolly without a mask is rated *poor* with a warning. A blank clip fails
 
 ## Not verified
 
-Footage from phones, drones and action cameras; clips over 9,600 frames; 4K for more than 480 frames; AMD and Intel GPUs; Macs other than the virtual ones
+Footage from phones and action cameras; clips over 9,600 frames; 4K for more than 480 frames; AMD and Intel GPUs; Macs other than the virtual ones
 at GitHub; Linux with an NVIDIA GPU; the download of NVIDIA support inside the packaged app (its files were tested, taken from a local copy). Mask and
 depth quality was measured on simple shapes; hair, glass, reflections and motion blur were not measured.
