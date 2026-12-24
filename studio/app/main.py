@@ -32,6 +32,7 @@ from studio.app import sounds, theme
 from studio.app.appearance import Appearance, app_icon
 from studio.app.cloud import CloudView
 from studio.app.glass import Backdrop, Corners, Flow, LiquidTool, Pane
+from studio.app.help import HelpPage
 from studio.app.panels import (
     DepthPanel,
     DiagnosticsPage,
@@ -56,7 +57,9 @@ from studio.storage.project import Project
 GAP = 10
 NAME = "AI Motion Tracking & Blender VFX Studio"
 SPACES = [("home", "Home", "house"), ("media", "Media", "film"), ("tracking", "Tracking", "crosshair"), ("scene", "Scene", "move-3d"),
-          ("masking", "Masking", "layers"), ("depth", "Depth", "mountain"), ("export", "Export", "package-open"), ("diagnostics", "Diagnostics", "activity")]
+          ("masking", "Masking", "layers"), ("depth", "Depth", "mountain"), ("export", "Export", "package-open"), ("diagnostics", "Diagnostics", "activity"),
+          ("help", "Help", "circle-help")]
+ALWAYS = ("home", "diagnostics", "help")  # these need no project
 
 
 class Notices(QWidget):
@@ -220,8 +223,9 @@ class Window(QMainWindow):
 
         self.pages = QStackedWidget()
         self.home, self.export, self.diag = HomePage(st, self), ExportPage(st), DiagnosticsPage(st)
+        self.help = HelpPage(st, self)
         self.sheets = {}
-        for w in (self.home, self.split, self.export, self.diag):
+        for w in (self.home, self.split, self.export, self.diag, self.help):
             if w is not self.split:
                 q = Pane(root, 22)
                 qv = QVBoxLayout(q)
@@ -276,7 +280,7 @@ class Window(QMainWindow):
             theme.set_icon(b, ic, "text2", "text")
             b.setIconSize(QSize(20, 20))
             b.setCheckable(True)
-            b.setFixedSize(72, 54)
+            b.setFixedSize(72, 52)
             b.setToolTip(f"{text}  Ctrl+{i + 1}")
             b.clicked.connect(lambda _=False, k=key: self.go(k))
             g.addButton(b)
@@ -291,7 +295,7 @@ class Window(QMainWindow):
         b.setText("Look")
         theme.set_icon(b, "palette")
         b.setIconSize(QSize(20, 20))
-        b.setFixedSize(72, 54)
+        b.setFixedSize(72, 52)
         b.setToolTip("Themes, glass, app icon and sounds  Ctrl+,")
         b.clicked.connect(lambda: self.appearance())
         v.addWidget(b)
@@ -367,11 +371,13 @@ class Window(QMainWindow):
         act(e, "Undo", st.undo, "Ctrl+Z")
         act(e, "Redo", st.redo, "Ctrl+Shift+Z")
         v = self.bar_menu.addMenu("Workspace")
-        for i, (key, text, _) in enumerate(SPACES):
+        for i, (key, text, _) in enumerate(SPACES[:-1]):
             act(v, text, lambda k=key: self.go(k), f"Ctrl+{i + 1}")
         v.addSeparator()
         act(v, "Appearance…", self.appearance, "Ctrl+,")
         h = self.bar_menu.addMenu("Help")
+        act(h, "Tutorial and help", lambda: self.go("help"), "Ctrl+9")
+        h.addSeparator()
         act(h, "Keyboard shortcuts", self._shortcuts, "F1")
         act(h, "About and licenses", self._about)
 
@@ -399,7 +405,7 @@ class Window(QMainWindow):
 
     # --- navigation --------------------------------------------------------
     def go(self, key: str) -> None:
-        if key not in ("home", "diagnostics") and not self.st.project:
+        if key not in ALWAYS and not self.st.project:
             return
         self.space = key
         self.rail[key].setChecked(True)
@@ -415,7 +421,7 @@ class Window(QMainWindow):
             self.stage.track_tools.setVisible(key == "tracking")
             self.stage.mask_tools.setVisible(key == "masking")
         else:
-            self.pages.setCurrentWidget(self.sheets[{"home": self.home, "export": self.export, "diagnostics": self.diag}[key]])
+            self.pages.setCurrentWidget(self.sheets[{"home": self.home, "export": self.export, "diagnostics": self.diag, "help": self.help}[key]])
             self.st.set_tool("none")
             if key == "diagnostics":
                 self.diag.tick()
@@ -439,7 +445,7 @@ class Window(QMainWindow):
         p = self.st.project
         self.setWindowTitle(f"{p.name} – {NAME}" if p else NAME)
         for k, b in self.rail.items():
-            b.setEnabled(bool(p) or k in ("home", "diagnostics"))
+            b.setEnabled(bool(p) or k in ALWAYS)
         self.a_close.setEnabled(bool(p))
         self._empty()
 
@@ -675,7 +681,7 @@ class Window(QMainWindow):
                                 "Space: play or pause\nLeft, Right: one frame, with Shift ten\nHome, End: ends of the range\nI, O: set range start and end\n"
                                 "F: fit in view\nMouse wheel: zoom, middle button or Alt: move\n\nTracking\nS select, A add point, R draw area, V move, Delete disable points\n\n"
                                 "Masking\nS click, B box, P paint, E erase, [ and ] brush size\nEnter use mask, K approve frame\nRight click removes from the mask\n\n"
-                                "Ctrl+1 to Ctrl+8: workspaces\nCtrl+Z, Ctrl+Shift+Z: undo and redo")
+                                "Ctrl+1 to Ctrl+9: workspaces\nCtrl+Z, Ctrl+Shift+Z: undo and redo")
 
     def _about(self) -> None:
         QMessageBox.information(self, "About", f"{NAME} {__version__}\nFree software under the GNU GPL, version 3 or later.\n\nAll processing happens on this computer.\n\nBuilt with COLMAP and Ceres (BSD), OpenCV (Apache-2.0), "
@@ -693,6 +699,7 @@ class Window(QMainWindow):
         self.play_timer.stop()
         self.st.worker.shutdown()
         self.viewer.shutdown()
+        self.help.player.shutdown()
         e.accept()
 
 

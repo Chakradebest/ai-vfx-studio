@@ -10,7 +10,7 @@ from PyInstaller.utils.hooks import collect_all, collect_data_files, copy_metada
 root = Path(SPECPATH).parent
 version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 datas = [(str(root / "studio/app" / f), "studio/app") for f in ("icons.json", "check.svg", "chevron.svg", "LUCIDE_LICENSE.txt")]
-datas += [(str(root / "assets/icon.png"), "assets"), (str(root / "assets/icons"), "assets/icons")]
+datas += [(str(root / "assets/icon.png"), "assets"), (str(root / "assets/icons"), "assets/icons"), (str(root / "assets/help"), "assets/help")]
 datas += [(str(f), "studio") for f in (root / "dist").glob("vfx_tracking_studio-*.zip")]
 datas += [(str(root / f), ".") for f in ("LICENSE", "THIRD_PARTY_NOTICES.md")]
 datas += [(str(f), "studio/gpu") for f in (root / "studio/gpu").glob("gpu_runtime.json")]

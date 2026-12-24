@@ -1065,7 +1065,8 @@ class HomePage(Panel):
         self.add(label("Place 3D objects into real footage", "title"),
                  label("Import a clip, solve its camera, mask what stands in front, and continue in Blender.", "label", wrap=True))
         self.v.addSpacing(12)
-        self.add(row(button("New project from footage", win.new_project, "primary", "film"), button("Open project", win.open_dialog, icon="folder-open"), None))
+        self.add(row(button("New project from footage", win.new_project, "primary", "film"), button("Open project", win.open_dialog, icon="folder-open"),
+                     button("Watch the tutorial", lambda: win.go("help"), icon="play"), None))
         self.drop = label("You can also drop a video or a numbered image sequence anywhere in this window.", "hint", wrap=True)
         self.add(self.drop)
         self.section("Recent projects")

@@ -19,7 +19,7 @@ Used as unmodified packages. Versions are pinned in `uv.lock`.
 | AeroFlow: sky themes, measured glass tint | Look of the window | MIT, Copyright (c) 2026 AeroFlow contributors |
 | Jack: look of buttons on glass | Look of the window | MIT, Copyright (c) 2026 The Jack project |
 | python-sounddevice with PortAudio | Sound output | MIT |
-| Lucide icons (55 icons, `studio/app/icons.json`) | Interface icons | ISC, text in `studio/app/LUCIDE_LICENSE.txt` |
+| Lucide icons (56 icons, `studio/app/icons.json`) | Interface icons | ISC, text in `studio/app/LUCIDE_LICENSE.txt` |
 
 ## Models, downloaded only on request
 

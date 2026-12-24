@@ -1,5 +1,8 @@
-A new look and real installers for Windows and Linux. The app turns a video into a camera-tracked 3D scene for Blender, with masks and
-depth, so real objects can cover your 3D objects. Everything runs on your own computer.
+**New: Help.** A video tutorial inside the app, recorded from the real app and Blender, takes you from a clip to a finished shot in less than two minutes. The
+Help tab also has the steps, the Blender add-on with its install button, and answers to common problems.
+
+VFX Studio turns a video into a camera-tracked 3D scene for Blender, with masks and depth, so real objects can cover your 3D objects. Everything runs on your
+own computer. Tracking and the add-on are unchanged from 0.1.1.
 
 **Download**
 - **Windows 10 or 11:** `VFX-Studio-Windows-Setup.exe`. Run it, then find *VFX Studio* in the Start menu. No administrator rights needed.
@@ -12,9 +15,6 @@ The builds are not signed, so the first start shows a warning. Windows: More inf
 
 AI masks and depth need two models (284 MB), downloaded in Diagnostics. On Windows with an NVIDIA GPU, *NVIDIA GPU support for AI* there makes them much
 faster (2.3 GB).
-
-**New look:** liquid glass that bends what is behind it, 31 themes, six app icons, a new main icon, soft water and glass sounds, and a drop that flows to the
-selected tool. Everything can be changed or turned off under *Look*. Tracking is unchanged from 0.1.0.
 
 **Known limits:** tested on real handheld footage and a 4K drone flight, not yet on phone or action camera clips. No
 AMD or Intel GPU was tested. Very long walks can drift. See the [verification report](https://github.com/Chakradebest/ai-vfx-studio/blob/main/docs/verification.md).

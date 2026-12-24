@@ -190,7 +190,7 @@ QPushButton[kind="chip"] { min-height: 28px; padding: 0 12px; } QPushButton[kind
 QToolButton { background: transparent; border: 1px solid transparent; border-radius: %(r_b)spx; padding: 5px; }
 QToolButton:hover { background: %(thin)s; } QToolButton:pressed { background: %(thin2)s; }
 QToolButton:checked { background: %(thin2)s; } QToolButton:focus { border-color: %(accent)s; }
-QToolButton[flows="true"] { font-size: 11px; color: %(text2)s; border-radius: 16px; padding: 7px 2px 5px; }
+QToolButton[flows="true"] { font-size: 11px; color: %(text2)s; border-radius: 16px; padding: 5px 2px 4px; }
 QToolButton[flows="true"]:checked, QToolButton[flows="true"]:pressed { background: transparent; color: %(text)s; }
 QToolButton[flows="true"]:disabled { color: %(disabled)s; }
 

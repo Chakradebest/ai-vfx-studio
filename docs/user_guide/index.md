@@ -1,5 +1,7 @@
 # User guide
 
+New here? Open **Help** in the app and watch the tutorial first.
+
 ## Filming for a good solve
 
 Move sideways, not only forward, and not only by turning on the spot. Keep still objects at different distances in view. Use a fast

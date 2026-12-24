@@ -142,6 +142,28 @@ class _Player:
 
 
 _player = _Player()
+_track: list = []
+
+
+def play_track(wave: np.ndarray) -> None:
+    """Play a longer recording, such as the tutorial's, in place of the previous one."""
+    from studio.app import look
+    stop_track()
+    if not len(wave) or look.prefs.volume == 0 or _silent():
+        return
+    voice = np.asarray(wave, np.float32) * np.float32(min(1.0, (look.prefs.volume / 100) ** 1.5 * 2.6))
+    _track.append(voice)
+    try:
+        _player.play(voice)
+    except Exception as e:  # the picture still plays
+        _player.failed = True
+        logging.getLogger("studio.app").warning("Sounds are not available: %s", e)
+
+
+def stop_track() -> None:
+    with _player.lock:
+        _player.voices = [v for v in _player.voices if not any(v[0] is t for t in _track)]
+    _track.clear()
 
 
 def _silent() -> bool:

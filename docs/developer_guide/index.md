@@ -29,7 +29,8 @@ Synthetic clips are rendered once into `tests/_out`. Tests that need a GPU, mode
 - When tracking results change, raise `ALGO` in `tracking/pipeline.py`.
 - Start FFmpeg only through `media/ffmpeg.py`: a child that inherits the worker's stdin deadlocks on Windows.
 
-**Scripts:** `benchmark.py` (writes `docs/benchmarks/results.json`), `make_example.py`, `build_addon.py`.
+**Scripts:** `benchmark.py` (writes `docs/benchmarks/results.json`), `make_example.py`, `build_addon.py`,
+`make_tutorial.py` (records the tutorial in Help from the real app and Blender; run `app`, `blender`, `tutorial_render.py`, `join`).
 
 ## Release
 

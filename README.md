@@ -32,6 +32,11 @@ To run from source instead, see [Installation](docs/installation.md).
 In the studio, open **Export** and press **Install add-on in Blender**. Or download `vfx_tracking_studio-0.1.0.zip` from the release and use
 Edit, Preferences, Add-ons, **Install from Disk**. It needs Blender 4.2 or later.
 
+## Tutorial
+
+Open **Help** in the app for a video of less than two minutes, from a clip to the finished shot in Blender. It is also in this repository:
+[assets/help/tutorial.mp4](assets/help/tutorial.mp4).
+
 ## First shot
 
 1. **New project from footage**, or drop a video into the window.

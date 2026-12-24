@@ -230,6 +230,28 @@ def test_appearance_changes_at_once_and_is_kept(win):
     d.close()
 
 
+def test_help_plays_the_tutorial_without_a_project(win):
+    from studio.app.help import STEPS
+    win.close_project()
+    win.go("help")
+    p = win.help.player
+    assert not p.error and p.duration > 60 and win.space == "help"
+    until(lambda: p.image is not None)
+    p.play()
+    until(lambda: p.at > 0.4)
+    assert p.playing
+    p.seek(p.duration / 2)
+    until(lambda: abs(p.at - p.duration / 2) < 1.5 and p.at > p.duration / 2)
+    p.seek(p.duration - 0.5)
+    until(lambda: not p.playing)  # stops by itself at the end
+    p.play()
+    until(lambda: 0 < p.at < 2)  # and starts over
+    win.go("home")
+    assert not p.playing, "leaving the page stops it"
+    assert all(s[2] in win.rail for s in STEPS) and not any(b.isEnabled() for b in win.help.need)
+    win.open_project(next(win.folder.glob("*.vfxproj")))
+
+
 def test_every_control_is_connected_and_named(win):
     for b in win.findChildren(QPushButton) + win.findChildren(QToolButton):
         if b.objectName().startswith("qt_"):
