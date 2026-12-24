@@ -78,18 +78,10 @@ def is_installed(model_id: str) -> bool:
         return False
 
 
-def load_torch():
-    """Import PyTorch. On macOS it must come after pycolmap: in the other order their OpenMP libraries abort the process."""
-    if sys.platform == "darwin":
-        import pycolmap  # noqa: F401
-    import torch
-    return torch
-
-
 def ai_runtime() -> dict:
     """Whether PyTorch is present and what it can use."""
     try:
-        torch = load_torch()
+        import torch
     except ImportError as e:
         if importlib.util.find_spec("torch"):
             logging.getLogger("studio.worker").error("PyTorch is installed but does not start: %s", e)
@@ -101,7 +93,7 @@ def ai_runtime() -> dict:
 
 def pick_device(device: str = "auto") -> str:
     """cuda on NVIDIA, mps on Apple silicon, otherwise cpu."""
-    torch = load_torch()
+    import torch
     if device == "cpu":
         return "cpu"
     if torch.cuda.is_available():
