@@ -54,5 +54,8 @@ uv run --no-sync pyinstaller scripts/vfx_studio.spec --noconfirm
 uv run --no-sync python scripts/check_package.py --models
 ```
 
+The installers come from `packaging/windows.iss` (Inno Setup) and `packaging/linux_deb.sh`. The version stands in `pyproject.toml` and
+`studio/__init__.py`.
+
 The builds contain GPL parts of FFmpeg (x264, x265), so they are GPL. The NVIDIA build of PyTorch contains proprietary libraries and is
 therefore never bundled; the app offers it as a download.

@@ -9,6 +9,8 @@ covers running from source.
 1. Install [uv](https://docs.astral.sh/uv/).
 2. Start `Start VFX Studio.cmd` on Windows, or `./start-vfx-studio.sh` on macOS and Linux. The first start installs everything.
 
+On Windows, `powershell -ExecutionPolicy Bypass -File scripts\add_to_start_menu.ps1` adds it to the Start menu.
+
 Or by hand:
 
 | Variant | Command | Notes |
@@ -38,4 +40,5 @@ Blender Edit, Preferences, Add-ons, Install from Disk.
 **Stored data:** models, logs, settings and recent projects in `.ai-vfx-studio` in your home folder (change with `VFX_STUDIO_HOME`).
 Everything about a shot is in its `.vfxproj` folder.
 
-**Uninstall:** delete the app folder and `.ai-vfx-studio`.
+**Uninstall:** Windows: Settings, Apps. macOS: move the app to the Trash. Linux: `sudo apt remove vfx-studio`. From source: delete the folder. Then
+delete `.ai-vfx-studio` in your home folder if you also want the models, settings and logs gone. Your projects are never touched.

@@ -21,6 +21,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from studio import __version__
 from studio.compositing.matte import MaskFiles, finish, mask_size
 from studio.compositing.occlusion import layer_distance, layer_points, make_occluder
 from studio.core.camera import Intrinsics, to_blender_camera
@@ -216,7 +217,7 @@ def export_scene(project: Project, target: Path, ctx: JobContext | None = None) 
         man = {
             "schema": exchange.SCHEMA, "schema_version": exchange.SCHEMA_VERSION,
             "project": {"id": project.data["id"], "name": project.name},
-            "generator": {"name": "AI Motion Tracking & Blender VFX Studio", "version": "0.1.0", "exported": time.time()},
+            "generator": {"name": "AI Motion Tracking & Blender VFX Studio", "version": __version__, "exported": time.time()},
             "source": {key: info.get(key) for key in ("fingerprint", "width", "height", "codec", "pix_fmt", "color", "vfr",
                                                        "time_base", "timecode", "rotation", "camera_make", "camera_model", "lens_model")}
             | {"file_name": Path(info["path"]).name, "frame_count": info["frame_count"], "first_frame": first, "last_frame": last},

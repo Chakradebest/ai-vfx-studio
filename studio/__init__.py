@@ -1,5 +1,7 @@
 import sys as _sys
 
+__version__ = "0.1.1"
+
 
 def _share_openmp() -> None:
     """macOS, run from source: let COLMAP and PyTorch use one OpenMP library.

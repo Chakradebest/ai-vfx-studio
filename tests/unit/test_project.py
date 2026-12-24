@@ -108,3 +108,11 @@ def test_recent_projects(project):
     remember_recent(project)
     remember_recent(project)
     assert [r["path"] for r in recent_projects()].count(str(project.root)) == 1
+
+
+def test_version_is_the_same_everywhere():
+    import tomllib
+    from pathlib import Path
+
+    from studio import __version__
+    assert tomllib.loads((Path(__file__).parents[2] / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"] == __version__

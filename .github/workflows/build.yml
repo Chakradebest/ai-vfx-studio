@@ -63,9 +63,9 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { os: windows-2025, name: Windows, file: VFX-Studio-Windows-x64.zip }
-          - { os: macos-15, name: macOS, file: VFX-Studio-macOS-AppleSilicon.dmg }
-          - { os: ubuntu-22.04, name: Linux, file: VFX-Studio-Linux-x64.tar.gz }
+          - { os: windows-2025, name: Windows }
+          - { os: macos-15, name: macOS }
+          - { os: ubuntu-22.04, name: Linux }
     name: Package for ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
@@ -93,14 +93,38 @@ jobs:
           LD_LIBRARY_PATH="$I" uv run --no-sync python -c "import ctypes, sys; ctypes.CDLL(sys.argv[1])" "$I/warp/bin/warp.so"
       - name: Pack
         run: |
-          mkdir out && cd dist
+          mkdir out
+          V=$(uv run --no-sync python -c "import studio; print(studio.__version__)")
           case "$RUNNER_OS" in
-            Windows) 7z a -tzip -mx=7 -bso0 "../out/${{ matrix.file }}" "VFX Studio" ;;
-            macOS) mkdir dmg && mv "VFX Studio.app" dmg/ && ln -s /Applications dmg/Applications
-                   hdiutil create -quiet -volname "VFX Studio" -srcfolder dmg -format ULFO "../out/${{ matrix.file }}" ;;
-            Linux) tar czf "../out/${{ matrix.file }}" "VFX Studio"; cp vfx_tracking_studio-*.zip ../out/ ;;
+            Windows) command -v iscc >/dev/null || choco install innosetup -y --no-progress
+                     PATH="$PATH:/c/Program Files (x86)/Inno Setup 6:/c/Program Files/Inno Setup 6:/c/Program Files/Inno Setup 7"
+                     MSYS_NO_PATHCONV=1 iscc /Qp "/DVersion=$V" packaging/windows.iss
+                     (cd dist && 7z a -tzip -mx=7 -bso0 ../out/VFX-Studio-Windows-Portable.zip "VFX Studio") ;;
+            macOS) mkdir dist/dmg && mv "dist/VFX Studio.app" dist/dmg/ && ln -s /Applications dist/dmg/Applications
+                   hdiutil create -quiet -volname "VFX Studio" -srcfolder dist/dmg -format ULFO out/VFX-Studio-macOS-AppleSilicon.dmg ;;
+            Linux) sh packaging/linux_deb.sh "$V"
+                   tar czf out/VFX-Studio-Linux-x64.tar.gz -C dist "VFX Studio"
+                   cp dist/vfx_tracking_studio-*.zip out/ ;;
           esac
-          ls -la ../out
+          ls -la out
+      - name: Install it like a user, run a whole project, uninstall it
+        run: |
+          case "$RUNNER_OS" in
+            Windows) MSYS_NO_PATHCONV=1 ./out/VFX-Studio-Windows-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+                     A="$(cygpath "$LOCALAPPDATA")/Programs/VFX Studio"
+                     test -f "$(cygpath "$APPDATA")/Microsoft/Windows/Start Menu/Programs/VFX Studio.lnk"
+                     uv run --no-sync python scripts/check_package.py --exe "$(cygpath -w "$A/VFX Studio.exe")"
+                     MSYS_NO_PATHCONV=1 "$A/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES
+                     for i in 1 2 3 4 5 6; do test -f "$A/VFX Studio.exe" || break; sleep 5; done
+                     test ! -f "$A/VFX Studio.exe" ;;
+            macOS) hdiutil attach -quiet -mountpoint /tmp/v out/VFX-Studio-macOS-AppleSilicon.dmg
+                   cp -R "/tmp/v/VFX Studio.app" /Applications/ && hdiutil detach -quiet /tmp/v
+                   uv run --no-sync python scripts/check_package.py --exe "/Applications/VFX Studio.app/Contents/MacOS/VFX Studio" ;;
+            Linux) sudo apt-get install -yq ./out/VFX-Studio-Linux-x64.deb
+                   test -f /usr/share/applications/vfx-studio.desktop
+                   xvfb-run -a uv run --no-sync python scripts/check_package.py --exe /usr/bin/vfx-studio
+                   sudo apt-get remove -yq vfx-studio && test ! -e "/opt/vfx-studio/VFX Studio" ;;
+          esac
       - uses: actions/upload-artifact@v7.0.2
         with: { name: "${{ matrix.name }}", path: out/, compression-level: 0, retention-days: 14 }
 

@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from studio import __version__
 from studio.app import theme
 from studio.app.cloud import CloudView
 from studio.app.panels import (
@@ -608,7 +609,7 @@ class Window(QMainWindow):
                                 "Ctrl+1 to Ctrl+8: workspaces\nCtrl+Z, Ctrl+Shift+Z: undo and redo")
 
     def _about(self) -> None:
-        QMessageBox.information(self, "About", f"{NAME} 0.1.0\nFree software under the GNU GPL, version 3 or later.\n\nAll processing happens on this computer.\n\nBuilt with COLMAP and Ceres (BSD), OpenCV (Apache-2.0), "
+        QMessageBox.information(self, "About", f"{NAME} {__version__}\nFree software under the GNU GPL, version 3 or later.\n\nAll processing happens on this computer.\n\nBuilt with COLMAP and Ceres (BSD), OpenCV (Apache-2.0), "
                                 "PyTorch (BSD), NVIDIA Warp (Apache-2.0), Qt for Python (LGPL-3.0), FFmpeg (GPL), OpenEXR (BSD), Lucide icons (ISC).\n"
                                 "Models: SAM 2.1 and Depth Anything V2 Small (Apache-2.0).\n\nFull notices are in THIRD_PARTY_NOTICES.md.")
 

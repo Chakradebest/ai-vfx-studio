@@ -1,11 +1,12 @@
-The first public version. Turns a video into a camera-tracked 3D scene for Blender, with masks and depth, so real objects can cover your 3D objects.
-Everything runs on your own computer.
+Real installers for Windows and Linux. The app itself is the same as 0.1.0: it turns a video into a camera-tracked 3D scene for Blender, with masks and
+depth, so real objects can cover your 3D objects. Everything runs on your own computer.
 
 **Download**
-- **Windows 10 or 11:** `VFX-Studio-Windows-x64.zip`. Extract everything, open `VFX Studio.exe`.
+- **Windows 10 or 11:** `VFX-Studio-Windows-Setup.exe`. Run it, then find *VFX Studio* in the Start menu. No administrator rights needed.
 - **macOS 15 or later, Apple silicon:** `VFX-Studio-macOS-AppleSilicon.dmg`. Drag the app to Applications.
-- **Linux, x86-64:** `VFX-Studio-Linux-x64.tar.gz`. Extract, run `./VFX\ Studio`.
-- **Blender 4.2 or later:** `vfx_tracking_studio-0.1.0.zip`. The app can install it: Export, *Install add-on in Blender*. Or use Install from Disk.
+- **Ubuntu 22.04, Debian 12 or later:** `VFX-Studio-Linux-x64.deb`. Run `sudo apt install ./VFX-Studio-Linux-x64.deb`.
+- **Blender 4.2 or later:** `vfx_tracking_studio-0.1.0.zip`. The app can install it: Export, *Install add-on in Blender*.
+- **Without installing:** `VFX-Studio-Windows-Portable.zip`, or `VFX-Studio-Linux-x64.tar.gz` for other Linux systems.
 
 The builds are not signed, so the first start shows a warning. Windows: More info, Run anyway. macOS: System Settings, Privacy & Security, Open Anyway.
 

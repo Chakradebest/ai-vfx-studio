@@ -2,11 +2,13 @@
 # Produces dist/VFX Studio (Windows, Linux) or dist/VFX Studio.app (macOS).
 # For a release, install with --extra ai-cpu: the NVIDIA build of PyTorch is far larger and is offered as a download in the app.
 import sys
+import tomllib
 from pathlib import Path
 
 from PyInstaller.utils.hooks import collect_all, collect_data_files, copy_metadata
 
 root = Path(SPECPATH).parent
+version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 datas = [(str(root / "studio/app" / f), "studio/app") for f in ("icons.json", "check.svg", "chevron.svg", "LUCIDE_LICENSE.txt")]
 datas += [(str(root / "assets/icon.png"), "assets")]
 datas += [(str(f), "studio") for f in (root / "dist").glob("vfx_tracking_studio-*.zip")]
@@ -42,5 +44,5 @@ icon = {"win32": str(root / "assets/icon.ico"), "darwin": str(root / "assets/ico
 exe = EXE(PYZ(a.pure), a.scripts, [], exclude_binaries=True, name="VFX Studio", console=False, icon=icon)
 files = COLLECT(exe, a.binaries, a.datas, name="VFX Studio")
 if sys.platform == "darwin":
-    BUNDLE(files, name="VFX Studio.app", icon=icon, bundle_identifier="io.github.chakradebest.vfxstudio", version="0.1.0",
+    BUNDLE(files, name="VFX Studio.app", icon=icon, bundle_identifier="io.github.chakradebest.vfxstudio", version=version,
            info_plist={"NSHighResolutionCapable": True, "LSMinimumSystemVersion": "15.0", "NSRequiresAquaSystemAppearance": False})

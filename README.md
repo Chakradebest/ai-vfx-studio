@@ -13,9 +13,11 @@ Get the file for your system from the [latest release](https://github.com/Chakra
 
 | System | File | Start |
 |---|---|---|
-| Windows 10 or 11 | `VFX-Studio-Windows-x64.zip` | Extract everything, open `VFX Studio.exe` |
+| Windows 10 or 11 | `VFX-Studio-Windows-Setup.exe` | Run it, then find *VFX Studio* in the Start menu |
 | macOS 15 or later, Apple silicon | `VFX-Studio-macOS-AppleSilicon.dmg` | Drag the app to Applications, open it |
-| Linux, x86-64 | `VFX-Studio-Linux-x64.tar.gz` | Extract, run `./VFX\ Studio` |
+| Ubuntu 22.04, Debian 12 or later | `VFX-Studio-Linux-x64.deb` | `sudo apt install ./VFX-Studio-Linux-x64.deb`, then find it in the app menu |
+| Windows, without installing | `VFX-Studio-Windows-Portable.zip` | Extract everything, open `VFX Studio.exe` |
+| Other Linux, x86-64 | `VFX-Studio-Linux-x64.tar.gz` | Extract, run `./VFX\ Studio` |
 
 The builds are not signed, so the first start shows a warning. **Windows:** More info, Run anyway. **macOS:** System Settings, Privacy &
 Security, Open Anyway. Then open **Diagnostics** and download *SAM 2.1 Small* and *Depth Anything V2 Small* (284 MB together) for AI masks

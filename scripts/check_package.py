@@ -23,7 +23,9 @@ def main() -> None:
     a = argparse.ArgumentParser()
     a.add_argument("--models", action="store_true")
     a.add_argument("--home", type=Path, help="data folder to use instead of a new empty one")
+    a.add_argument("--exe", type=Path, default=ROOT / EXE, help="an installed copy to check instead of dist/")
     a = a.parse_args()
+    exe = str(a.exe)
     tmp = Path(tempfile.mkdtemp())
     home = a.home or tmp / "home"
     # A minimal PATH proves that the package brings what it needs, FFmpeg included.
@@ -33,7 +35,7 @@ def main() -> None:
     env = {**os.environ, "VFX_STUDIO_HOME": str(home), "PATH": keep}
     p = Project.create(tmp, "packaged")
     err = open(tmp / "worker_stderr.txt", "w")
-    w = subprocess.Popen([str(ROOT / EXE), "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
+    w = subprocess.Popen([exe, "--worker"], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=err, text=True, encoding="utf-8",
                          env=env, cwd=tmp)
 
     def fail(why: str) -> None:
@@ -76,7 +78,7 @@ def main() -> None:
     w.stdin.flush()
     if w.wait(30) != 0:
         fail("The worker did not end cleanly")
-    g = subprocess.Popen([str(ROOT / EXE), str(p.root)], env=env)
+    g = subprocess.Popen([exe, str(p.root)], env=env)
     time.sleep(12)
     alive = g.poll() is None
     g.terminate()
