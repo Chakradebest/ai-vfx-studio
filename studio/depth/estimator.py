@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from studio.depth.align import fit_clip
-from studio.gpu.models import MODELS, pick_device, require
+from studio.gpu.models import MODELS, load_torch, pick_device, require
 from studio.gpu.monitor import batch_for
 from studio.jobs.context import JobContext
 from studio.media.stream import FrameStream
@@ -27,7 +27,7 @@ def run_depth(info: dict, pts, first: int, last: int, folder: Path, model_id: st
     """Write pred/<frame>.npy (float16 relative inverse depth). Existing frames are kept, so a stopped run resumes."""
     ctx = ctx or JobContext()
     path = require(model_id)
-    import torch
+    torch = load_torch()
     from transformers import AutoModelForDepthEstimation
     folder = Path(folder)
     (folder / "pred").mkdir(parents=True, exist_ok=True)

@@ -4,11 +4,15 @@ import numpy as np
 import pytest
 
 from studio.core.errors import Cancelled, StudioError
+from studio.core.transforms import umeyama
 from studio.diagnostics.synthetic import object_mask
 from studio.jobs.context import JobContext
+from studio.media.images import write_png
+from studio.media.stream import FrameStream
 from studio.tracking.klt import CpuTracker, make_tracker
 from studio.tracking.pipeline import TrackSettings, run_tracking
-from studio.tracking.solver import INTERPOLATED, UNSOLVED, SolveSettings
+from studio.tracking.solver import INTERPOLATED, UNSOLVED, Solve, SolveSettings
+from studio.tracking.solver import solve as solve_
 from studio.tracking.store import TrackStore
 from tests.fixtures.clips import clip, errors, media, run
 
@@ -221,3 +225,35 @@ def test_point_refinement_recovers_known_points():
     uv = np.array([k.project(r[i], t[i], x[p]) for i, p in zip(idx, pi)])
     got = refine_points(k, r, t, idx, pi, x + rng.normal(0, 0.05, x.shape), uv, iterations=10)
     np.testing.assert_allclose(got, x, atol=1e-4)
+
+
+@pytest.mark.parametrize("mode", ["auto", "off"])
+def test_rolling_shutter_is_measured_and_corrected(tmp_path, mode):
+    """Rows of one 60 fps frame come from four moments of a 240 fps render, like a slow phone sensor."""
+    p, sc = clip("walk", 160, fps=240)
+    info, pts = media(p)
+    band = info["height"] // 4
+    rows, n = [], 0
+    for f, img in FrameStream(info, pts, 0, 159, pix="rgb24"):
+        rows.append(img[band * (f % 4):band * (f % 4 + 1)])
+        if len(rows) == 4:
+            write_png(tmp_path / f"rs_{n:04d}.png", np.concatenate(rows))
+            rows, n = [], n + 1
+    info, pts = media(tmp_path / "rs_0000.png")
+    run_tracking(info, pts, 0, n - 1, TrackSettings(device="cpu"), tmp_path / "t")
+    m = solve_(TrackStore(tmp_path / "t"), info, pts, 0, n - 1, SolveSettings(rolling_shutter=mode if mode == "off" else "path"), tmp_path / "s", JobContext())
+    s = Solve(tmp_path / "s")
+    gc = -np.einsum("nji,nj->ni", sc.r_wc, sc.t_wc)
+    truth = (gc[1::4] + gc[2::4])[:n] / 2
+    k, r, t = umeyama(s.centers, truth)
+    e = np.linalg.norm(k * s.centers @ r.T + t - truth, axis=1).max() / np.linalg.norm(np.diff(truth, axis=0), axis=1).sum()
+    if mode == "off":
+        assert m["metrics"]["readout"] == 0
+    else:
+        assert 0.6 < m["metrics"]["readout"] < 1.2
+        assert e < 0.005 and abs(s.focal[0] / sc.k.fx - 1) < 0.02, (e, s.focal[0])
+
+
+def test_global_shutter_is_left_alone(tmp_path):
+    _, _, m, _ = run(tmp_path)
+    assert m["metrics"]["readout"] == 0

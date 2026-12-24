@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from studio.compositing.matte import clean
-from studio.gpu.models import MODELS, pick_device, require
+from studio.gpu.models import MODELS, load_torch, pick_device, require
 
 SIDE = 1024
 
@@ -15,7 +15,7 @@ class SamEngine:
     side = SIDE
 
     def __init__(self, model_id: str = "sam2.1-small", device: str = "auto"):
-        import torch
+        torch = load_torch()
         self.id, self.title = model_id, MODELS[model_id].title
         self.path = str(require(model_id))
         self.t = torch

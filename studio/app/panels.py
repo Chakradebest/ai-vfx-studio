@@ -184,12 +184,15 @@ class TrackingPanel(Panel):
                               ("22.3", "APS-C Canon, 22.3 mm"), ("17.3", "Micro Four Thirds, 17.3 mm"), ("13.2", "1 inch, 13.2 mm"),
                               ("9.8", "Phone main camera, 9.8 mm")], lambda v: v and self.sensor.setValue(float(v)))
         self.dist = combo([("auto", "Estimate"), ("none", "None"), ("full", "Strong, two terms")], lambda v: c("distortion", v))
+        self.shutter = combo([("auto", "Correct it, fit the picture"), ("path", "Correct it, true camera path"), ("off", "Off")], lambda v: c("rolling_shutter", v))
+        self.shutter.setToolTip("Phones and most cameras read the picture row by row, which bends fast movement.\n"
+                                "Fit the picture: 3D objects stick best to the footage. True camera path: smoother and more exact in space.")
         self.profile = combo([("", "None")], self._profile)
         self.save_lens = button("Save lens from this solve", self._save_lens, "quiet", tip="Reuse this focal length and distortion for other shots with the same lens")
         self.drop_lens = tool("trash-2", "Delete lens profile", self._drop_lens)
         self.add(field("Lens profile", row(self.profile, self.drop_lens, stretch=0), "A lens measured in an earlier shot"),
                  field("Focal length", self.mode), field("Value", self.focal), field("Sensor width", self.sensor), self.sensors,
-                 field("Distortion", self.dist), row(self.save_lens, None))
+                 field("Distortion", self.dist), field("Rolling shutter", self.shutter), row(self.save_lens, None))
 
         self.adv_btn = button("Advanced", self._toggle, "quiet", "chevron-right")
         self.add(row(self.adv_btn, None))
@@ -300,7 +303,7 @@ class TrackingPanel(Panel):
         d = st.project.data
         t, c = d["tracking"], d["camera"]
         for w, v in ((self.preset, t.get("preset")), (self.res, str(t.get("long_side") or "")), (self.device, t.get("device", "auto")),
-                     (self.mode, c["mode"]), (self.dist, c["distortion"])):
+                     (self.mode, c["mode"]), (self.dist, c["distortion"]), (self.shutter, c.get("rolling_shutter", "auto"))):
             w.setCurrentIndex(max(0, w.findData(v)))
         for w, v in ((self.focal, c.get("focal_mm") or 0), (self.sensor, c.get("sensor_width_mm") or 36), (self.points, t.get("max_points") or 0),
                      (self.rate, t.get("track_fps") or 0)):
@@ -362,6 +365,8 @@ class TrackingPanel(Panel):
                 ("Frames solved", f"{m['solved_ratio']:.0%}" + (f", {m['interpolated']:,} interpolated" if m["interpolated"] else "")),
                 ("Points", f"{m['points']:,}"), ("Parallax", f"{m['parallax_deg']:.1f}°" if meta["kind"] in ("free", "zoom") else "None"),
                 ("Distortion", f"{s.k.max_distortion_px():.1f} px at the edge" if s.k.has_distortion else "None")]
+        if m.get("readout"):
+            rows.append(("Rolling shutter", f"{abs(m['readout']):.0%} of a frame, corrected"))
         html = "<table cellspacing=0 cellpadding=2>" + "".join(
             f"<tr><td style='color:{theme.T['text3']};padding-right:14px'>{a}</td><td style='color:{theme.T['text']}'>{b}</td></tr>" for a, b in rows) + "</table>"
         for w in meta["warnings"]:

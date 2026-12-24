@@ -59,7 +59,7 @@ DEFAULTS = {
     "range": None,  # [first, last] source frames, inclusive
     "tracking": {"preset": "balanced"},
     "camera": {"mode": "auto", "focal_mm": None, "sensor_width_mm": 36.0, "distortion": "auto",
-               "refine_principal_point": False},
+               "refine_principal_point": False, "rolling_shutter": "auto"},
     "exclude_regions": [],  # [{"id", "polygon": [[x, y]...] in 0..1, "frames": null}]
     "track_edits": {"disabled": [], "added": []},
     "alignment": None,  # 4x4 similarity from solver world to scene world

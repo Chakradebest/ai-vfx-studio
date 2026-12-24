@@ -37,6 +37,8 @@ class SolveSettings:
     max_keyframes: int = 400
     keyframe_density: float = 1.0
     refine_fast_gaps: bool = True
+    rolling_shutter: str = "auto"  # auto: correct it and fit each frame to the picture, path: keep the true camera path, off
+    readout: float | None = None  # known readout time as a fraction of the frame interval
     seed: int = 1
 
 
@@ -45,7 +47,8 @@ def camera_settings(cam: dict, width: int, media: dict) -> dict:
     sensor = float(cam.get("sensor_width_mm") or 36.0)
     mode = cam.get("mode", "auto")
     out = {"focal_mode": mode, "distortion": cam.get("distortion", "auto"),
-           "refine_principal_point": bool(cam.get("refine_principal_point"))}
+           "refine_principal_point": bool(cam.get("refine_principal_point")),
+           "rolling_shutter": cam.get("rolling_shutter", "auto")}
     if cam.get("focal_mm") and mode in ("fixed", "approx", "zoom"):
         out["focal_px"] = focal_mm_to_px(float(cam["focal_mm"]), sensor, width)
     elif mode == "auto" and media.get("focal_35mm"):
@@ -326,7 +329,7 @@ def _focal_profile(rec, width: int, ctx: JobContext):
     return float(np.exp(best)), float((np.log(hi) - np.log(lo)) / 2), lo, hi
 
 
-def _final_ba(rec, s: SolveSettings, width: int):
+def _final_ba(rec, s: SolveSettings, width: int, covariance: bool = True, center: bool = False, iterations: int = 60):
     """Robust joint refinement, then focal length uncertainty from the normal equations."""
     import pycolmap as pc
     o = pc.BundleAdjustmentOptions()
@@ -336,9 +339,11 @@ def _final_ba(rec, s: SolveSettings, width: int):
     o.print_summary = False
     o.ceres.loss_function_type = pc.LossFunctionType.CAUCHY
     o.ceres.loss_function_scale = max(0.5, width / 1920)
-    o.ceres.solver_options.max_num_iterations = 60
+    o.ceres.solver_options.max_num_iterations = iterations
     pc.bundle_adjustment(rec, o)
-    if not o.refine_focal_length:
+    if not covariance:
+        return None
+    if not o.refine_focal_length and not center:
         return 0.0
     try:
         cfg = pc.BundleAdjustmentConfig()
@@ -351,14 +356,102 @@ def _final_ba(rec, s: SolveSettings, width: int):
         co.params = pc.BACovarianceOptionsParams.ALL
         cov = pc.estimate_ba_covariance(co, rec, adj)
         if cov is None:
-            return None
+            return (None, None) if center else None
         cid = next(iter(rec.cameras))
         c = cov.get_other_params_cov(rec.cameras[cid].params)
         # Errors along one feature track are correlated, so there is less independent evidence than observations.
         err = max(rec.compute_mean_reprojection_error(), 0.1) * np.sqrt(max(1.0, rec.compute_mean_track_length()))
-        return float(np.sqrt(c[0, 0]) * err / rec.cameras[cid].mean_focal_length())
+        unc = float(np.sqrt(c[0, 0]) * err / rec.cameras[cid].mean_focal_length()) if o.refine_focal_length else 0.0
+        if center:
+            at = 1 if o.refine_focal_length else 0
+            return unc, c[at:at + 2, at:at + 2] * err**2
+        return unc
     except Exception:  # uncertainty is extra information; its absence is reported as unknown
-        return None
+        return (None, None) if center else None
+
+
+def pc_copy(rec):
+    import pycolmap as pc
+    return pc.Reconstruction(rec)
+
+
+def _move_observations(rec, obs, offset: int = 0) -> None:
+    for i in rec.reg_image_ids():
+        xy = obs[i - 1 + offset][1]
+        for j, p in enumerate(rec.images[i].points2D):
+            p.xy = xy[j]
+
+
+class _Rows:
+    """Keyframe observations with the rolling shutter taken out."""
+
+    def __init__(self, obs_at, st, info: dict, keys):
+        from studio.calibration.rolling import RowTiming
+        self.timing, self.keys = RowTiming(obs_at, st.frames, info), keys
+        self.speed = np.asarray(st.flow)[keys]
+
+    def obs(self) -> list[tuple[np.ndarray, np.ndarray]]:
+        raw = [self.timing.at(i) for i in self.keys]
+        cnt = np.bincount(np.concatenate([r[0] for r in raw]).astype(np.int64)) if raw else np.zeros(0)
+        return [(ids[cnt[ids] >= 2], xy[cnt[ids] >= 2]) for ids, xy in raw]
+
+    def measure(self, rec, s: SolveSettings, width: int, ctx: JobContext, offset: int = 0):
+        """Estimate the readout time from a finished reconstruction. Returns corrected observations, or None without a clear effect."""
+        images = sorted(rec.reg_image_ids())
+        if len(images) > 40:
+            images = [images[i] for i in np.unique(np.linspace(0, len(images) - 1, 40).astype(int))]
+        free = replace(s, distortion="auto" if s.distortion == "none" else s.distortion)
+        scale = max(0.5, width / 1920)
+
+        def cost(readout: float) -> float:
+            ctx.check()
+            self.timing.readout = readout
+            obs = self.obs()
+            q = pc_copy(rec)
+            _move_observations(q, obs, offset)
+            _final_ba(q, free, width, covariance=False, iterations=15)
+            return _robust_cost(q, _observation_table(q, images), scale)
+
+        with ctx.stage("Measuring rolling shutter"):
+            best, gain = self.timing.estimate(cost)
+        # A global shutter gives a minimum at zero. Smaller gains than this can come from noise.
+        self.timing.readout = best if gain > 0.015 and abs(best) > 0.05 else 0.0
+        ctx.log(f"Rolling shutter: readout {best:.2f} of a frame, error {100 * gain:.1f}% lower")
+        return self.obs() if self.timing.readout else None
+
+
+def _refine_lens(rec, s: SolveSettings, width: int, unc):
+    """Free the lens center and a second distortion term when the footage determines them.
+
+    On weak footage these absorb noise, so they are kept only when the center moves by more than its uncertainty allows
+    and the result is a believable lens.
+    """
+    import pycolmap as pc
+    if s.focal_mode == "zoom" or s.distortion != "auto" or s.known_distortion is not None or s.refine_principal_point \
+            or unc is None or unc > 0.015:
+        return unc
+    q = pc_copy(rec)
+    for i, c in list(q.cameras.items()):
+        if c.model.name != "SIMPLE_RADIAL":
+            return unc
+        q.cameras[i] = pc.Camera(model="RADIAL", width=c.width, height=c.height, params=[*c.params, 0.0], camera_id=i)
+    new, cov = _final_ba(q, replace(s, refine_principal_point=True), width, center=True)
+    if new is None or new > 0.02 or cov is None or not _plausible(q, width):
+        return unc
+    c = next(iter(q.cameras.values()))
+    d = np.array([c.params[1] - c.width / 2, c.params[2] - c.height / 2])
+    sure = bool(d @ np.linalg.solve(cov, d) > 16)  # four standard deviations
+    if not sure or np.abs(d).max() > 0.06 * width or np.sqrt(np.linalg.eigvalsh(cov)[-1]) > 0.006 * width or abs(c.params[4]) > 0.8:
+        return unc
+    for i in list(rec.cameras):
+        rec.cameras[i] = q.cameras[i]
+    for i in rec.reg_image_ids():
+        f = rec.images[i].frame_id
+        rec.frames[f].rig_from_world = q.frames[f].rig_from_world
+    for p in rec.point3D_ids():
+        rec.points3D[p].xyz = q.points3D[p].xyz
+    rec.update_point_3d_errors()
+    return new
 
 
 def _apply_profile(rec, s: SolveSettings, width: int, profile, ctx: JobContext) -> float:
@@ -418,12 +511,21 @@ def _unpack(rec, obs):
 WINDOW, OVERLAP = 80, 24
 
 
-def _solve_windows(work: Path, obs, w: int, h: int, f_guess: float, s: SolveSettings, ctx: JobContext):
+def _solve_windows(work: Path, obs, w: int, h: int, f_guess: float, s: SolveSettings, ctx: JobContext, rows=None):
     """Long shots: solve overlapping windows of keyframes, join them through shared tracks, refine together.
 
     COLMAP's cost grows much faster than the number of keyframes, so this keeps the time proportional to length.
     Returns (parts, focal uncertainty), or None when no window pins down the lens and the whole shot must decide.
     """
+    if rows and s.rolling_shutter != "off" and s.readout is None:
+        # Measure the shutter once, on the part of the shot that moves most.
+        speed = np.convolve(rows.speed, np.ones(WINDOW), "valid")
+        at = int(np.argmax(speed))
+        rec = _run_sfm(work.with_name(f"{work.name}_r"), obs[at:at + WINDOW], w, h, f_guess, s, ctx, bool(s.focal_px))
+        if rec is not None and rec.num_points3D() >= 30:
+            _final_ba(rec, s, w)
+            if new := rows.measure(rec, s, w, ctx, at):
+                obs = new
     n = len(obs)
     count = max(2, int(np.ceil((n - OVERLAP) / (WINDOW - OVERLAP))))
     starts = np.linspace(0, n - WINDOW, count).round().astype(int)
@@ -434,6 +536,7 @@ def _solve_windows(work: Path, obs, w: int, h: int, f_guess: float, s: SolveSett
         if rec is None or rec.num_points3D() < 30 or rec.num_reg_images() < 0.8 * WINDOW:
             continue
         unc = _final_ba(rec, s, w)
+        unc = _refine_lens(rec, s, w, unc)
         if s.focal_mode == "fixed" or (unc is not None and unc < 0.02 and _plausible(rec, w)):
             solved[i] = _unpack(rec, obs[starts[i]:starts[i] + WINDOW])
             lens = solved[i][3], unc
@@ -483,7 +586,7 @@ def _solve_windows(work: Path, obs, w: int, h: int, f_guess: float, s: SolveSett
         ctx.check()
         xyz = refine_points(k, kr, kt, idx, pi, xyz, uv, scale)
         kr, kt, _ = refine_poses(k, kr, kt, idx, xyz[pi], uv, 4, scale)
-    return (kf, kr, kt, k, np.full(len(kf), k.fx), pid, xyz, err, tlen, tri), unc
+    return (kf, kr, kt, k, np.full(len(kf), k.fx), pid, xyz, err, tlen, tri), unc, obs
 
 
 def _robust_similarity(a: np.ndarray, b: np.ndarray):
@@ -534,12 +637,10 @@ def solve(st: TrackStore, info: dict, pts: np.ndarray, first: int, last: int, s:
             raise StudioError("range_short", "The shot is too short to solve.", "Use at least 10 frames with camera movement.")
         path = float(st.flow[a + 1:b + 1].sum())
         keys = select_keyframes(st, a, b, w, s.max_keyframes, s.keyframe_density)
-        raw = [obs_at(i) for i in keys]
-        cnt = np.bincount(np.concatenate([r[0] for r in raw]).astype(np.int64)) if raw else np.zeros(0)
-        obs = []
-        for ids, xy in raw:
-            m = cnt[ids] >= 2
-            obs.append((ids[m], xy[m]))
+        rows = _Rows(obs_at, st, info, keys)
+        if s.readout is not None:
+            rows.timing.readout = float(s.readout)
+        obs = rows.obs()
         if np.median([len(o[0]) for o in obs]) < 25:
             raise StudioError("few_tracks", "Too few features could be tracked to solve this shot.",
                               "Footage with little texture, strong blur or large excluded areas causes this. Try the High "
@@ -572,16 +673,32 @@ def solve(st: TrackStore, info: dict, pts: np.ndarray, first: int, last: int, s:
             rec = parts = f_unc = None
             trusted = False
             if len(keys) > 1.5 * WINDOW and s.focal_mode != "zoom":
-                res = _solve_windows(work, obs, w, h, f_guess, s, ctx)
+                res = _solve_windows(work, obs, w, h, f_guess, s, ctx, rows)
                 if res:
-                    (parts, f_unc), trusted = res, True
+                    parts, f_unc, obs = res
+                    trusted = True
             if not parts:
                 rec = _run_sfm(work, obs, w, h, f_guess, s, ctx, bool(s.focal_px))
+                if s.rolling_shutter != "off" and s.readout is None and s.focal_mode != "zoom" and rec is not None \
+                        and rec.num_points3D() >= 30 and rec.num_reg_images() >= 0.8 * len(keys):
+                    _final_ba(rec, s, w, covariance=False)
+                    if _plausible(rec, w) and (new := rows.measure(rec, s, w, ctx)):
+                        obs = new
+                        _move_observations(rec, obs)
+                        _final_ba(rec, s, w, covariance=False)
+                        # Solving again from the better guess often recovers cameras that the shutter had bent. Keep it if it fits.
+                        again = _run_sfm(work, obs, w, h, rec.cameras[next(iter(rec.cameras))].mean_focal_length(), s, ctx, True)
+                        if again is not None and again.num_reg_images() >= rec.num_reg_images():
+                            _final_ba(again, s, w, covariance=False)
+                            if _plausible(again, w) and again.compute_num_observations() >= 0.95 * rec.compute_num_observations() \
+                                    and again.compute_mean_reprojection_error() <= 1.1 * rec.compute_mean_reprojection_error():
+                                rec = again
             if rec is not None and rec.num_points3D() >= 30 and rec.num_reg_images() >= 0.8 * len(keys):
                 if s.focal_mode in ("fixed", "zoom"):
                     trusted = True
                 elif _plausible(rec, w):
                     f_unc = _final_ba(rec, s, w)
+                    ctx.log(f"Free solve: focal {rec.cameras[1].mean_focal_length():.0f} px, uncertainty {f_unc}")
                     trusted = f_unc is not None and f_unc < 0.02 and _plausible(rec, w)
             if not trusted and s.focal_mode in ("auto", "approx"):
                 # The free solve is missing, implausible or weakly constrained. Fix the focal length instead,
@@ -613,6 +730,7 @@ def solve(st: TrackStore, info: dict, pts: np.ndarray, first: int, last: int, s:
                 f_unc = _apply_profile(rec, s, w, profile, ctx)
             else:
                 f_unc = _final_ba(rec, s, w)
+                f_unc = _refine_lens(rec, s, w, f_unc)
     finally:
         for d in out.parent.glob(f"{work.name}*"):
             shutil.rmtree(d, ignore_errors=True)
@@ -628,7 +746,7 @@ def solve(st: TrackStore, info: dict, pts: np.ndarray, first: int, last: int, s:
     # --- every tracked frame -------------------------------------------------
     with ctx.stage("Solving every frame"):
         ti = np.arange(a, b + 1)
-        idx, pi, uv = _collect(ti, obs_at, point_ids, limit=400)
+        idx, pi, uv = _collect(ti, rows.timing.at, point_ids, limit=400)
         tf = st.frames[ti].astype(float)
         key_t = st.frames[keys[kf]].astype(float)
         kc = -np.einsum("nji,nj->ni", kr, kt)
@@ -648,9 +766,20 @@ def solve(st: TrackStore, info: dict, pts: np.ndarray, first: int, last: int, s:
             raise StudioError("solve_failed", "The camera path could not be confirmed on the individual frames.",
                               "Exclude moving objects and solve again.")
 
+        inl = e < 3 * max(1, px)
+        fit_px = float(np.median(e[inl]))
+        readout, seen_at = rows.timing.readout, rows.timing.at
+        if readout and s.rolling_shutter != "path":
+            # The footage still has the shutter's skew. The camera that covers it best in every single frame keeps 3D objects in place.
+            seen_at = obs_at
+            uv_rs, uv = uv, _collect(ti, obs_at, point_ids, limit=400)[2]
+            # Outliers are known by now. A wide loss balances all rows; a narrow one would settle on a few of them.
+            skew = float(np.percentile(np.linalg.norm(uv - uv_rs, axis=1), 90))
+            r1, t1, foc = refine_poses(k, r1, t1, idx[inl], xyz[pi[inl]], uv[inl], scale=max(0.7, px) + 2 * skew, focal=foc)
+            med, _, _, e = frame_stats(k, r1, t1, idx, xyz[pi], uv, foc, 6 * max(1, px))
+
     res = _all_frames(st, info, pts, first, last, ti, r1, t1, foc, good, is_key, med, n_in, k, ctx, s,
-                      (point_ids, xyz, obs_at), px)
-    inl = e < 3 * max(1, px)
+                      (point_ids, xyz, seen_at), px)
     # A track is an outlier when most of its observations disagree with the solved camera.
     seen = np.bincount(pi, minlength=len(xyz))
     okc = np.bincount(pi[inl], minlength=len(xyz))
@@ -665,7 +794,7 @@ def solve(st: TrackStore, info: dict, pts: np.ndarray, first: int, last: int, s:
     return _write(out, info, st, s, ctx, res, k, kfocal if zoom else None, f_unc,
                   dict(ids=point_ids[keep], xyz=xyz[keep], err=perr[keep], length=tlen[keep], angle=tri[keep], conf=conf[keep]),
                   "zoom" if zoom else "free", motion, len(keys), len(kf), float(np.median(e[inl])),
-                  float(np.sqrt(np.mean(e[inl] ** 2))), float(inl.mean()), parallax, t_begin, label)
+                  float(np.sqrt(np.mean(e[inl] ** 2))), float(inl.mean()), parallax, t_begin, label, readout, fit_px)
 
 
 def _collect(tidx, obs_at, point_ids, limit: int):
@@ -879,8 +1008,15 @@ def focal_confidence(kind: str, mode: str, unc: float | None) -> str:
 
 
 def _write(out: Path, info, st, s, ctx, res, k: Intrinsics, zoom_focal, unc, points, kind, motion, n_keys, n_reg,
-           median, rms, inlier_ratio, parallax, t_begin, label) -> dict:
+           median, rms, inlier_ratio, parallax, t_begin, label, readout: float = 0.0,
+           fit_px: float | None = None) -> dict:
     status = res["status"]
+    if unc is not None and not np.isfinite(unc):
+        unc = None
+    if unc is not None and s.focal_mode in ("auto", "approx"):
+        # The statistical uncertainty assumes a perfect lens and shutter model. Real footage has errors that no model
+        # covers; against measured cameras the focal length was off by up to about 50 times the relative image error.
+        unc = float(np.hypot(unc, 50 * (fit_px or median) / info["width"]))
     solved = float(np.mean(status != UNSOLVED))
     fc = focal_confidence(kind, s.focal_mode, unc)
     if fc == "low":
@@ -899,7 +1035,7 @@ def _write(out: Path, info, st, s, ctx, res, k: Intrinsics, zoom_focal, unc, poi
         "focal_uncertainty": unc, "focal_confidence": fc, "settings": asdict(s), "motion": motion,
         "metrics": {"median_px": round(median, 4), "rms_px": round(rms, 4), "inlier_ratio": round(inlier_ratio, 4),
                     "points": int(len(points["ids"])), "keyframes": n_keys, "keyframes_registered": n_reg,
-                    "frames": len(status), "solved_ratio": round(solved, 4), "parallax_deg": round(parallax, 3),
+                    "frames": len(status), "solved_ratio": round(solved, 4), "parallax_deg": round(parallax, 3), "readout": round(readout, 3),
                     "interpolated": int((status == INTERPOLATED).sum()),
                     "interpolation_px": None if res["interp"] is None else round(float(np.percentile(res["interp"], 95)), 3),
                     "quality": quality, "score": round(float(q), 3)},

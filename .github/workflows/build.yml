@@ -86,6 +86,11 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then R="xvfb-run -a"; fi
           $R uv run --no-sync python scripts/check_package.py --models
+      - name: Explain a failure
+        if: failure() && runner.os == 'Linux'
+        run: |
+          I="$PWD/dist/VFX Studio/_internal"; ls -la "$I/warp/bin"; ls "$I" | grep -E "libstdc|libgcc|libz|libgomp" || true
+          LD_LIBRARY_PATH="$I" ldd "$I/warp/bin/warp.so" 2>&1 | head -40
       - name: Pack
         run: |
           mkdir out && cd dist

@@ -14,9 +14,10 @@ import numpy as np
 from studio.jobs.context import JobContext
 from studio.media.stream import FrameStream, fit_size
 from studio.storage.files import write_json
+from studio.tracking.anchor import Anchors
 from studio.tracking.klt import make_tracker
 
-ALGO = 3  # raise when results change, so old caches are not reused
+ALGO = 4  # raise when results change, so old caches are not reused
 CHUNK = 240  # tracked frames between checkpoints
 
 
@@ -30,6 +31,7 @@ class TrackSettings:
     fb_limit: float = 0.8
     device: str = "auto"
     enhance: bool = False  # local contrast for low-texture footage
+    anchor: bool = True  # compare points with their first appearance to remove drift
 
     def stride(self, fps: float) -> int:
         """Use every Nth frame so high frame rate footage is tracked near track_fps."""
@@ -83,6 +85,7 @@ def run_tracking(info: dict, pts: np.ndarray, first: int, last: int, s: TrackSet
     min_dist = max(6.0, 0.55 * np.sqrt(w * h / s.max_points))
     clahe = cv2.createCLAHE(3.0, (8, 8)) if s.enhance else None
 
+    anchors = Anchors(radius=9) if s.anchor else None
     ids = np.zeros(0, np.int32)
     p = np.zeros((0, 2), np.float32)
     next_id, chunk, done = 0, 0, 0
@@ -95,6 +98,8 @@ def run_tracking(info: dict, pts: np.ndarray, first: int, last: int, s: TrackSet
         with np.load(state) as z:
             ids, p, next_id, chunk, done = z["ids"], z["p"], int(z["next_id"]), int(z["chunk"]), int(z["done"])
             stats, cuts, sizes = [tuple(r) for r in z["stats"]], z["cuts"].tolist(), z["sizes"].tolist()
+            if anchors:
+                anchors.load(z)
         ctx.log(f"Continuing at tracked frame {done} of {total}")
     resumed_at = done
 
@@ -115,7 +120,8 @@ def run_tracking(info: dict, pts: np.ndarray, first: int, last: int, s: TrackSet
             buf_f, buf_t, buf_x = [], [], []
         tmp = folder / "state.tmp.npz"
         np.savez(tmp, ids=ids, p=p, next_id=next_id, chunk=chunk, done=n_done,
-                 stats=np.array(stats, float).reshape(-1, 5), cuts=np.array(cuts, int), sizes=np.array(sizes, int))
+                 stats=np.array(stats, float).reshape(-1, 5), cuts=np.array(cuts, int), sizes=np.array(sizes, int),
+                 **(anchors.state() if anchors else {}))
         tmp.replace(state)
 
     with ctx.stage("Tracking features"):
@@ -148,6 +154,11 @@ def run_tracking(info: dict, pts: np.ndarray, first: int, last: int, s: TrackSet
                         ok[:] = False
                         flow, survival = 0.0, 1.0
                     p, ids = q[ok], ids[ok]
+                    if anchors:
+                        anchors.keep(ok)
+                        p, fresh = anchors.correct(gray, p)
+                        ids[fresh] = np.arange(next_id, next_id + fresh.sum(), dtype=np.int32)
+                        next_id += int(fresh.sum())
                 hist_prev = hist
                 t2 = time.perf_counter()
                 t_track += t2 - t1
@@ -156,15 +167,20 @@ def run_tracking(info: dict, pts: np.ndarray, first: int, last: int, s: TrackSet
                     keep = mask[np.clip(np.round(p[:, 1]).astype(int), 0, h - 1),
                                 np.clip(np.round(p[:, 0]).astype(int), 0, w - 1)] > 0
                     p, ids = p[keep], ids[keep]
+                    if anchors:
+                        anchors.keep(keep)
                 if len(p) < 0.8 * s.max_points and (n_done % 3 == 0 or len(p) < 0.6 * s.max_points):
                     new = tracker.detect(mask, s.max_points - len(p), p, min_dist)
                     p = np.concatenate([p, new])
+                    if anchors:
+                        anchors.add(gray, new)
                     ids = np.concatenate([ids, np.arange(next_id, next_id + len(new), dtype=np.int32)])
                     next_id += len(new)
                 t_detect += time.perf_counter() - t2
                 buf_f.append(np.full(len(p), frame, np.int32))
-                buf_t.append(ids.copy())
-                buf_x.append((p + 0.5) * scale)
+                order = np.argsort(ids)
+                buf_t.append(ids[order])
+                buf_x.append((p[order] + 0.5) * scale)
                 stats.append((frame, sharp, flow * float(scale[0]), survival, len(p)))
                 n_done += 1
                 if n_done % CHUNK == 0:

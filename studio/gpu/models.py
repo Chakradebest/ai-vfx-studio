@@ -76,10 +76,18 @@ def is_installed(model_id: str) -> bool:
         return False
 
 
+def load_torch():
+    """Import PyTorch. On macOS it must come after pycolmap: in the other order their OpenMP libraries abort the process."""
+    if sys.platform == "darwin":
+        import pycolmap  # noqa: F401
+    import torch
+    return torch
+
+
 def ai_runtime() -> dict:
     """Whether PyTorch is present and what it can use."""
     try:
-        import torch
+        torch = load_torch()
     except ImportError:
         return {"torch": None, "device": None}
     dev = pick_device()
@@ -89,7 +97,7 @@ def ai_runtime() -> dict:
 
 def pick_device(device: str = "auto") -> str:
     """cuda on NVIDIA, mps on Apple silicon, otherwise cpu."""
-    import torch
+    torch = load_torch()
     if device == "cpu":
         return "cpu"
     if torch.cuda.is_available():
@@ -113,6 +121,8 @@ def require(model_id: str) -> Path:
 def download(model_id: str, progress: Callable[[float, str], None] = lambda f, m: None,
              cancelled: Callable[[], bool] = lambda: False) -> Path:
     spec, d = MODELS[model_id], model_path(model_id)
+    if is_installed(model_id):
+        return d
     d.mkdir(parents=True, exist_ok=True)
     for name in spec.files:
         url = f"https://huggingface.co/{spec.repo}/resolve/{spec.revision}/{name}"

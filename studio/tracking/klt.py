@@ -92,6 +92,9 @@ class GpuTracker:
             from studio.gpu.klt_kernels import GpuKlt
         except ImportError as e:
             raise StudioError("no_warp", "The GPU tracking component is not installed.", "Run: uv sync --extra gpu") from e
+        except Exception as e:  # its native library did not load
+            logging.getLogger("studio.worker").warning("Warp is not usable: %s", e)
+            raise StudioError("no_warp", "The GPU tracking component could not be started.", "Choose CPU only.") from e
         self.core = GpuKlt(window, levels, fb_limit)
         try:  # compile and run once now, so a driver or compiler problem shows up here and not in the middle of a clip
             blank = self.core.pyramid(np.zeros((64, 64), np.uint8))

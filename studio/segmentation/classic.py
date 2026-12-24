@@ -67,6 +67,7 @@ class ClassicEngine:
         f = self.flow.calc(gray, prev, None)
         gx, gy = np.meshgrid(np.arange(w, dtype=np.float32), np.arange(h, dtype=np.float32))
         warped = cv2.remap(m, gx + f[..., 0], gy + f[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+        cv2.setRNGSeed(1)  # GrabCut starts from random clusters
         hard = (warped > 127).astype(np.uint8)
         if 200 < hard.sum() < 0.95 * h * w:  # snap the outline back to image edges so flow errors do not accumulate
             k = np.ones((7, 7), np.uint8)
