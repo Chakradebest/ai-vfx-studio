@@ -21,6 +21,8 @@ for pkg in ("warp", "pycolmap", "imageio_ffmpeg"):
 # PyTorch keeps CUDA libraries in separate "nvidia" packages and loads several of them by name at run time.
 site = Path(sys.prefix) / ("Lib/site-packages" if sys.platform == "win32" else f"lib/python3.{sys.version_info[1]}/site-packages")
 binaries += [(str(f), str(f.parent.relative_to(site))) for f in (site / "nvidia").rglob("*.dll")]
+# PyInstaller collects only lib*.so on Linux, and Warp calls its library warp.so.
+binaries += [(str(f), "warp/bin") for f in (site / "warp/bin").glob("*.so")]
 datas += collect_data_files("kernels")
 hidden += ["OpenEXR", "transformers.models.sam2", "transformers.models.sam2_video", "transformers.models.depth_anything", "transformers.models.dinov2",
            "transformers.models.sam2.modeling_sam2", "transformers.models.sam2.configuration_sam2",
