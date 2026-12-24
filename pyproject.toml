@@ -3,6 +3,8 @@ name = "ai-vfx-studio"
 version = "0.1.0"
 description = "AI Motion Tracking & Blender VFX Studio: local, GPU-accelerated camera tracking for Blender"
 readme = "README.md"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE", "THIRD_PARTY_NOTICES.md"]
 requires-python = ">=3.12,<3.13"
 dependencies = [
   "numpy>=2.2",
@@ -14,11 +16,14 @@ dependencies = [
   "psutil>=7",
   "nvidia-ml-py>=13",
   "openexr>=3.3",
+  "imageio-ffmpeg>=0.6",
 ]
 
 [project.optional-dependencies]
 gpu = ["warp-lang>=1.7"]
 ai = ["torch>=2.8", "transformers>=5.0", "safetensors"]
+# The same, with the CPU build of PyTorch. The packaged app uses it; see scripts/vfx_studio.spec.
+ai-cpu = ["torch>=2.8", "transformers>=5.0", "safetensors"]
 
 [project.scripts]
 vfx-studio = "studio.app.main:main"
@@ -39,11 +44,24 @@ name = "pytorch-cu132"
 url = "https://download.pytorch.org/whl/cu132"
 explicit = true
 
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
+
 [tool.uv.sources]
-torch = { index = "pytorch-cu132" }
+torch = [
+  { index = "pytorch-cu132", extra = "ai", marker = "sys_platform != 'darwin'" },
+  { index = "pytorch-cpu", extra = "ai-cpu", marker = "sys_platform != 'darwin'" },
+]
 
 [tool.uv]
-environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+environments = [
+  "sys_platform == 'win32' and platform_machine == 'AMD64'",
+  "sys_platform == 'linux' and platform_machine == 'x86_64'",
+  "sys_platform == 'darwin' and platform_machine == 'arm64'",
+]
+conflicts = [[{ extra = "ai" }, { extra = "ai-cpu" }]]
 
 [tool.ruff]
 line-length = 110

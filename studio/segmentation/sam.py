@@ -6,7 +6,7 @@ import cv2
 import numpy as np
 
 from studio.compositing.matte import clean
-from studio.gpu.models import MODELS, require
+from studio.gpu.models import MODELS, pick_device, require
 
 SIDE = 1024
 
@@ -19,7 +19,7 @@ class SamEngine:
         self.id, self.title = model_id, MODELS[model_id].title
         self.path = str(require(model_id))
         self.t = torch
-        self.dev = torch.device("cuda" if device != "cpu" and torch.cuda.is_available() else "cpu")
+        self.dev = torch.device(pick_device(device))
         self._image = self._video = None
         self._embed_key = None
 

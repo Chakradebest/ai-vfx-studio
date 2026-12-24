@@ -6,7 +6,9 @@ __pycache__/
 build/
 dist/
 *.log
+studio/gpu/gpu_runtime.json
 .data/
 tests/_out/
+.blender/
 *.vfxproj/
 !examples/**

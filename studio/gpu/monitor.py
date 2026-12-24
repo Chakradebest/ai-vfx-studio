@@ -5,7 +5,9 @@ from __future__ import annotations
 import functools
 import os
 import platform
+import re
 import shutil
+import subprocess
 from pathlib import Path
 
 import psutil
@@ -26,7 +28,14 @@ def _cpu_name() -> str:
         import winreg
         with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"HARDWARE\DESCRIPTION\System\CentralProcessor\0") as k:
             return winreg.QueryValueEx(k, "ProcessorNameString")[0].strip()
-    return platform.processor() or platform.machine()
+    if platform.system() == "Darwin":
+        r = subprocess.run(["/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string"], capture_output=True, text=True, timeout=5)
+        return r.stdout.strip() or platform.machine()
+    try:
+        m = re.search(r"^model name\s*:\s*(.+)$", Path("/proc/cpuinfo").read_text(), re.M)
+    except OSError:
+        m = None
+    return m[1].strip() if m else platform.processor() or platform.machine()
 
 
 @functools.cache

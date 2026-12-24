@@ -7,7 +7,7 @@ from pathlib import Path
 import numpy as np
 
 from studio.depth.align import fit_clip
-from studio.gpu.models import MODELS, require
+from studio.gpu.models import MODELS, pick_device, require
 from studio.gpu.monitor import batch_for
 from studio.jobs.context import JobContext
 from studio.media.stream import FrameStream
@@ -31,7 +31,7 @@ def run_depth(info: dict, pts, first: int, last: int, folder: Path, model_id: st
     from transformers import AutoModelForDepthEstimation
     folder = Path(folder)
     (folder / "pred").mkdir(parents=True, exist_ok=True)
-    dev = torch.device("cuda" if device != "cpu" and torch.cuda.is_available() else "cpu")
+    dev = torch.device(pick_device(device))
     w, h = model_size(info["width"], info["height"], SHORT_SIDE[preset])
     todo = [f for f in range(first, last + 1) if not (folder / "pred" / f"{f:06d}.npy").exists()]
     peak = 0

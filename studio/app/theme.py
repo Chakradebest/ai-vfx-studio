@@ -85,7 +85,8 @@ def icon(name: str, tone: str = "text2", on: str | None = None) -> QIcon:
 
 def font(size: int = 13, weight: int = 400, tabular: bool = False) -> QFont:
     f = QFont()
-    f.setFamilies(["Segoe UI Variable Text" if size < 20 else "Segoe UI Variable Display", "Segoe UI", "Noto Sans"])
+    f.setFamilies(["Segoe UI Variable Text" if size < 20 else "Segoe UI Variable Display", "Segoe UI",
+                   ".AppleSystemUIFont", "Inter", "Noto Sans", "Ubuntu", "DejaVu Sans"])
     f.setPixelSize(size)
     f.setWeight(QFont.Weight(weight))
     if tabular:

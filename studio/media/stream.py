@@ -51,7 +51,7 @@ class FrameStream:
         if hw not in ("auto", "off"):
             want = [h for h in want if h == hw]
         # 4:2:2 and ProRes are not decodable by NVDEC on most GPUs; FFmpeg reports it and we fall back.
-        self._candidates = [h for h in want if h == "cuda" or h == "d3d11va"][:1] + ["software"]
+        self._candidates = want[:1] + ["software"]
         self._stop = threading.Event()
         self._proc: subprocess.Popen | None = None
 
@@ -79,8 +79,8 @@ class FrameStream:
             fmt = "p010le" if ten_bit else "nv12"
             vf += [f"scale_cuda=w={sw}:h={sh}:format={fmt}", "hwdownload", f"format={fmt}"]
         else:
-            if hw == "d3d11va":
-                a += ["-hwaccel", "d3d11va"]
+            if hw != "software":
+                a += ["-hwaccel", hw]
             if not native:
                 vf.append(f"scale={sw}:{sh}:flags=area")
         if _ROT[rot]:

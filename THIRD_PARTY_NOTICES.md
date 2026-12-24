@@ -7,8 +7,8 @@ Used as unmodified packages. Versions are pinned in `uv.lock`.
 | COLMAP / pycolmap (with Ceres Solver) | Reconstruction, bundle adjustment | BSD-3-Clause |
 | OpenCV | Optical flow, image operations, GrabCut | Apache-2.0 |
 | NumPy, SciPy | Math | BSD-3-Clause |
-| PyAV | Scrubbing. Its wheels contain FFmpeg libraries | BSD-3-Clause; the FFmpeg libraries are LGPL or GPL |
-| FFmpeg (separate program, not included) | Decoding, encoding | LGPL-2.1+ or GPL-2+, depending on the build |
+| PyAV | Scrubbing. Its wheels contain FFmpeg libraries | BSD-3-Clause; the FFmpeg libraries are GPL |
+| FFmpeg program, through imageio-ffmpeg | Decoding, encoding | GPL-3.0-or-later (the wrapper is BSD-2-Clause) |
 | Qt for Python (PySide6 Essentials) | Interface | LGPL-3.0 |
 | PyTorch | AI inference | BSD-3-Clause and others |
 | Transformers, safetensors | Model code and loading | Apache-2.0 |
@@ -27,7 +27,13 @@ Used as unmodified packages. Versions are pinned in `uv.lock`.
 The larger Depth Anything V2 models are licensed for non-commercial use and are not offered. The small metric variants
 state no license on their model pages, so they are not offered either.
 
-The Blender add-on is GPL-3.0-or-later, as Blender requires for add-ons that use its Python API.
+The application and the Blender add-on are GPL-3.0-or-later; see `LICENSE`.
 
-**Before you distribute a packaged build:** check the FFmpeg libraries inside PyAV. If they are a GPL build, the packaged
-application as a whole must follow the GPL.
+## Packaged builds
+
+The builds include FFmpeg twice: as libraries inside PyAV and as a program from imageio-ffmpeg. Both contain the GPL encoders x264 and x265.
+Source code: [ffmpeg.org](https://ffmpeg.org/download.html), [x264](https://code.videolan.org/videolan/x264),
+[x265](https://bitbucket.org/multicoreware/x265_git), build scripts in [pyav-ffmpeg](https://github.com/PyAV-Org/pyav-ffmpeg) and
+[imageio-binaries](https://github.com/imageio/imageio-binaries). Qt source code: [download.qt.io](https://download.qt.io).
+
+NVIDIA's CUDA libraries are not included. The app can download them on request from pytorch.org and pypi.org, under NVIDIA's license.

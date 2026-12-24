@@ -2,7 +2,10 @@
 
 | What you see | What to do |
 |---|---|
-| "ffprobe was not found" | `winget install Gyan.FFmpeg`, then restart the studio. Or set `VFX_STUDIO_FFMPEG` and `VFX_STUDIO_FFPROBE` to the programs |
+| Windows or macOS blocks the app | The builds are not signed. Windows: More info, Run anyway. macOS: System Settings, Privacy & Security, Open Anyway |
+| The window does not open on Linux | Install the Qt libraries listed in [installation.md](installation.md) |
+| Video problems | Set `VFX_STUDIO_FFMPEG` to another FFmpeg 5.1 or later |
+| Wrong or empty masks or depth on a Mac | Start the studio with `VFX_STUDIO_MPS=0` to use the CPU, and please report it |
 | Poor or failed solve | Exclude moving people and cars (area tool, or a mask layer with *Ignore when tracking*). Try *High quality*, then *Enhance contrast*. Enter the focal length if you know it |
 | "Insufficient parallax" | The camera turned but did not travel. The tripod solve is right for that. For depth, film with sideways movement |
 | "This camera move fits any focal length from…" | Moving straight ahead hides the focal length. Enter it under Tracking, Camera |
@@ -14,4 +17,4 @@
 | GPU memory runs out | Close other GPU programs or use the *Preview* quality for depth |
 | Colors differ in Blender | Leave *Keep footage colors* on; it sets the view transform to Standard |
 | Export says a file is in use | Blender still has the scene open. Close it or export to a new folder |
-| Anything else | `%USERPROFILE%\.ai-vfx-studio\worker.log` and `app.log` |
+| Anything else | `worker.log` and `app.log` in `.ai-vfx-studio` in your home folder |

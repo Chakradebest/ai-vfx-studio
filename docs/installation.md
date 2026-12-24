@@ -1,27 +1,41 @@
 # Installation
 
-**Needs:** Windows 10 or 11, 8 GB memory (16 recommended), FFmpeg 6 or later. An NVIDIA GPU with 6 GB or more is recommended, not
-required. Blender 4.2 LTS or later.
+The simplest way is a [ready-made build](https://github.com/Chakradebest/ai-vfx-studio/releases/latest); the README explains it. This page
+covers running from source.
 
-```powershell
-winget install astral-sh.uv Gyan.FFmpeg
-```
-```powershell
-uv sync --extra ai --extra gpu
-```
+**Needs:** 8 GB memory (16 recommended), and one of: Windows 10 or 11 (x64), macOS 15 or later on Apple silicon, 64-bit Linux with glibc
+2.28 or later. Blender 4.2 LTS or later. An NVIDIA GPU with 6 GB or more makes AI masks and depth much faster; it is not required.
 
-| Variant | Command | Without it |
+1. Install [uv](https://docs.astral.sh/uv/).
+2. Start `Start VFX Studio.cmd` on Windows, or `./start-vfx-studio.sh` on macOS and Linux. The first start installs everything.
+
+Or by hand:
+
+| Variant | Command | Notes |
 |---|---|---|
-| Everything | `uv sync --extra ai --extra gpu` | |
+| Everything | `uv sync --extra ai --extra gpu` | About 4 GB on Windows and Linux because of the NVIDIA libraries |
+| Everything, no NVIDIA GPU | `uv sync --extra ai-cpu --extra gpu` | Much smaller |
 | No AI | `uv sync --extra gpu` | Masks use the classic engine, depth is unavailable |
-| CPU only | `uv sync` | Corner detection runs on the CPU, about four times slower |
 
-Start with `Start VFX Studio.cmd`, or `uv run vfx-studio`. The same pipeline is available as `uv run vfx-studio-cli --help`.
+Then `uv run vfx-studio`. The same pipeline is available as `uv run vfx-studio-cli --help`.
 
-**Blender add-on:** `uv run python scripts/build_addon.py` writes `dist/vfx_tracking_studio-0.1.0.zip`. In Blender choose Edit,
-Preferences, Add-ons, the arrow at the top right, Install from Disk.
+**Linux:** Qt needs a few system libraries. On Ubuntu and Debian: `sudo apt install libegl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0`.
 
-**Stored data:** models, logs, settings and recent projects in `%USERPROFILE%\.ai-vfx-studio` (change with `VFX_STUDIO_HOME`).
-Compiled GPU kernels in `%LOCALAPPDATA%\NVIDIA\warp`. Everything about a shot is in its `.vfxproj` folder.
+**FFmpeg:** version 5.1 or later is used when it is installed, because it often supports more hardware. Otherwise the studio uses its own copy.
 
-**Uninstall:** delete this folder and `%USERPROFILE%\.ai-vfx-studio`.
+**What runs where**
+
+| | NVIDIA (Windows, Linux) | Apple silicon | Other |
+|---|---|---|---|
+| Video decoding | GPU | GPU | GPU through D3D11 or VA-API when available, otherwise CPU |
+| Tracking | CPU, with corner detection on the GPU | CPU | CPU |
+| Camera solve | CPU | CPU | CPU |
+| AI masks and depth | GPU | GPU (Metal) | CPU, slow |
+
+**Blender add-on:** `uv run python scripts/build_addon.py` writes `dist/vfx_tracking_studio-0.1.0.zip`. Then use the button in Export, or in
+Blender Edit, Preferences, Add-ons, Install from Disk.
+
+**Stored data:** models, logs, settings and recent projects in `.ai-vfx-studio` in your home folder (change with `VFX_STUDIO_HOME`).
+Everything about a shot is in its `.vfxproj` folder.
+
+**Uninstall:** delete the app folder and `.ai-vfx-studio`.

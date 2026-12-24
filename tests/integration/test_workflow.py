@@ -209,13 +209,16 @@ def test_missing_ai_is_explained(solved, monkeypatch):
 
 def test_missing_ffmpeg_is_explained(monkeypatch):
     from studio.media import ffmpeg
-    monkeypatch.setattr(ffmpeg.shutil, "which", lambda n: None)
+    monkeypatch.setattr(ffmpeg.shutil, "which", lambda n, path=None: None)
     monkeypatch.delenv("VFX_STUDIO_FFMPEG", raising=False)
     ffmpeg.tool.cache_clear()
     try:
+        assert "imageio_ffmpeg" in ffmpeg.tool("ffmpeg")  # the bundled copy
+        ffmpeg.tool.cache_clear()
+        monkeypatch.setitem(sys.modules, "imageio_ffmpeg", None)
         with pytest.raises(StudioError) as e:
             ffmpeg.tool("ffmpeg")
-        assert "winget" in e.value.hint
+        assert "Install FFmpeg" in e.value.hint
     finally:
         ffmpeg.tool.cache_clear()
 

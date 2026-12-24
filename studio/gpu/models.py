@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import urllib.request
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -81,9 +82,21 @@ def ai_runtime() -> dict:
         import torch
     except ImportError:
         return {"torch": None, "device": None}
-    cuda = torch.cuda.is_available()
-    return {"torch": torch.__version__, "device": "cuda" if cuda else "cpu",
-            "name": torch.cuda.get_device_name(0) if cuda else None}
+    dev = pick_device()
+    return {"torch": torch.__version__, "device": dev,
+            "name": torch.cuda.get_device_name(0) if dev == "cuda" else "Apple GPU" if dev == "mps" else None}
+
+
+def pick_device(device: str = "auto") -> str:
+    """cuda on NVIDIA, mps on Apple silicon, otherwise cpu."""
+    import torch
+    if device == "cpu":
+        return "cpu"
+    if torch.cuda.is_available():
+        return "cuda"
+    if sys.platform == "darwin" and torch.backends.mps.is_available() and os.environ.get("VFX_STUDIO_MPS", "1") != "0":
+        return "mps"
+    return "cpu"
 
 
 def require(model_id: str) -> Path:

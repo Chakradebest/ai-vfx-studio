@@ -6,7 +6,6 @@ The index stores the real presentation time of every frame, so variable frame ra
 
 from __future__ import annotations
 
-import json
 import re
 from collections.abc import Callable
 from fractions import Fraction
@@ -15,14 +14,13 @@ from pathlib import Path
 import numpy as np
 
 from studio.core.errors import StudioError
-from studio.media.ffmpeg import run, tool
 from studio.storage.files import fingerprint
 
 VIDEO_EXT = {".mp4", ".mov", ".mkv", ".m4v", ".avi", ".mxf", ".webm", ".mts", ".m2ts"}
 IMAGE_EXT = {".png", ".exr", ".jpg", ".jpeg", ".tif", ".tiff"}
 
 
-def _frac(text: str | None) -> Fraction | None:
+def _frac(text) -> Fraction | None:
     try:
         f = Fraction(text)
         return f if f > 0 else None
@@ -59,42 +57,57 @@ def probe(path: Path, sequence_fps: float = 24.0) -> dict:
         raise StudioError("media_missing", f"“{path.name}” was not found.")
     if path.is_dir() or path.suffix.lower() in IMAGE_EXT:
         return _probe_sequence(path, sequence_fps)
-    r = run([tool("ffprobe"), "-v", "error", "-show_streams", "-show_format", "-of", "json", str(path)])
+    import av
     try:
-        info = json.loads(r.stdout or b"{}")
-    except ValueError:
-        info = {}
-    streams = [s for s in info.get("streams", [])
-               if s.get("codec_type") == "video" and not s.get("disposition", {}).get("attached_pic")]
+        with av.open(str(path)) as c:
+            return _probe_video(path, c)
+    except (av.error.FFmpegError, EOFError) as e:
+        raise _unreadable(path, str(e)) from e
+
+
+def _unreadable(path: Path, why: str) -> StudioError:
+    return StudioError("media_unreadable", f"“{path.name}” has no video that FFmpeg can read.",
+                       "Convert it to MP4, MOV or MKV and try again.", {"ffmpeg": why[-400:]})
+
+
+# Names FFmpeg uses for the numbers in ITU-T H.273.
+_SPACE = {0: "gbr", 1: "bt709", 5: "bt470bg", 6: "smpte170m", 7: "smpte240m", 9: "bt2020nc", 10: "bt2020c", 14: "ictcp"}
+_PRIMARIES = {1: "bt709", 4: "bt470m", 5: "bt470bg", 6: "smpte170m", 7: "smpte240m", 9: "bt2020", 11: "smpte431", 12: "smpte432"}
+_TRANSFER = {1: "bt709", 4: "bt470m", 5: "bt470bg", 6: "smpte170m", 7: "smpte240m", 8: "linear", 13: "iec61966-2-1",
+             14: "bt2020-10", 15: "bt2020-12", 16: "smpte2084", 18: "arib-std-b67"}
+_RANGE = {1: "tv", 2: "pc"}
+
+
+def _probe_video(path: Path, c) -> dict:
+    import av
+    from av.stream import Disposition
+    streams = [s for s in c.streams.video if not s.disposition & Disposition.attached_pic and s.codec_context]
     if not streams:
-        raise StudioError("media_unreadable", f"“{path.name}” has no video that FFmpeg can read.",
-                          "Convert it to MP4, MOV or MKV and try again.",
-                          {"ffprobe": r.stderr.decode(errors="replace")[-400:]})
+        raise _unreadable(path, "no video stream")
     s = streams[0]
-    fmt = info.get("format", {})
-    rot = 0
-    for sd in s.get("side_data_list", []):
-        if "rotation" in sd:
-            rot = int(round(-float(sd["rotation"]) / 90.0)) * 90 % 360  # clockwise turn needed for display
-    w, h = int(s["width"]), int(s["height"])
+    cc = s.codec_context
+    first = next(iter(c.decode(s)), None)
+    if first is None or not cc.width:
+        raise _unreadable(path, "no frame could be decoded")
+    rot = int(round(-first.rotation / 90.0)) * 90 % 360  # clockwise turn needed for display
+    w, h = cc.width, cc.height
     dw, dh = (h, w) if rot in (90, 270) else (w, h)
-    fps = _frac(s.get("avg_frame_rate")) or _frac(s.get("r_frame_rate")) or Fraction(24)
-    tags = {**{k.lower(): v for k, v in fmt.get("tags", {}).items()}, **{k.lower(): v for k, v in s.get("tags", {}).items()}}
-    timecode = next((x["tags"]["timecode"] for x in info.get("streams", []) if "timecode" in x.get("tags", {})),
-                    tags.get("timecode"))
-    sar = _frac((s.get("sample_aspect_ratio") or "1:1").replace(":", "/")) or Fraction(1)
+    fps = _frac(s.average_rate) or _frac(s.base_rate) or Fraction(24)
+    tags = {**{k.lower(): v for k, v in c.metadata.items()}, **{k.lower(): v for k, v in s.metadata.items()}}
+    timecode = next((x.metadata["timecode"] for x in c.streams if "timecode" in x.metadata), tags.get("timecode"))
+    duration = float(s.duration * s.time_base) if s.duration else (c.duration or 0) / av.time_base
     return {
-        "kind": "video", "path": str(path), "stream_index": s["index"],
+        "kind": "video", "path": str(path), "stream_index": s.index,
         "coded_width": w, "coded_height": h, "width": dw, "height": dh, "rotation": rot,
         "fps_num": fps.numerator, "fps_den": fps.denominator, "fps": float(fps),
-        "nominal_fps": float(_frac(s.get("r_frame_rate")) or fps),
-        "frame_count": int(s.get("nb_frames") or 0), "duration": float(s.get("duration") or fmt.get("duration") or 0),
-        "start_time": float(fmt.get("start_time") or 0), "time_base": s.get("time_base"),
-        "codec": s.get("codec_name"), "profile": s.get("profile"), "pix_fmt": s.get("pix_fmt"),
-        "bit_rate": int(fmt.get("bit_rate") or 0), "container": fmt.get("format_name"),
-        "color": {k: s.get(v) for k, v in (("space", "color_space"), ("primaries", "color_primaries"),
-                                            ("transfer", "color_transfer"), ("range", "color_range"))},
-        "pixel_aspect": float(sar), "timecode": timecode, **_camera_tags(tags),
+        "nominal_fps": float(_frac(s.base_rate) or fps),
+        "frame_count": int(s.frames or 0), "duration": duration,
+        "start_time": (c.start_time or 0) / av.time_base, "time_base": f"{s.time_base.numerator}/{s.time_base.denominator}",
+        "codec": cc.codec.canonical_name, "profile": s.profile, "pix_fmt": cc.pix_fmt,
+        "bit_rate": int(c.bit_rate or 0), "container": c.format.name,
+        "color": {"space": _SPACE.get(int(cc.colorspace)), "primaries": _PRIMARIES.get(int(cc.color_primaries)),
+                  "transfer": _TRANSFER.get(int(cc.color_trc)), "range": _RANGE.get(int(cc.color_range))},
+        "pixel_aspect": float(_frac(cc.sample_aspect_ratio) or 1), "timecode": timecode, **_camera_tags(tags),
         "size": path.stat().st_size, "fingerprint": fingerprint(path), "vfr": None,
     }
 

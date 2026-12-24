@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 import time
 from pathlib import Path
 
@@ -44,10 +45,14 @@ from studio.app.widgets import (
 )
 from studio.compositing.matte import MaskFiles
 from studio.core.errors import StudioError
+from studio.gpu import runtime
 from studio.gpu.models import MODELS, ai_runtime, is_installed
 from studio.gpu.monitor import hardware, usage
 from studio.reconstruction.alignment import rotate_z, set_distance, set_ground, set_origin
 from studio.tracking.solver import UNSOLVED
+
+NO_NVIDIA = ("Apple graphics are used for video decoding and AI. Tracking runs on the CPU." if sys.platform == "darwin" else
+             "No NVIDIA GPU found. Tracking runs on the CPU; AI depth and masks will be slow.")
 
 
 class Tools(QWidget):
@@ -852,10 +857,11 @@ class ExportPage(Panel):
         self.done = label("", "good", wrap=True)
         self.add(self.done)
         self.section("In Blender")
-        self.add(label("1. Install the add-on once: Edit, Preferences, Add-ons, Install from Disk, then choose the vfx_tracking_studio zip file.\n"
+        self.b_addon = button("Install add-on in Blender", lambda: st.run("install_addon", {}), icon="download")
+        self.add(label("1. Install the add-on once with the button below. Or in Blender: Edit, Preferences, Add-ons, Install from Disk, then choose the vfx_tracking_studio zip file.\n"
                        "2. In the 3D view press N, open the VFX Studio tab and choose Import project.\n"
                        "3. Select scene.json in the folder above. Add your 3D objects and render.", "label", wrap=True),
-                 row(button("Show the add-on file", self._addon, icon="package-open"), None))
+                 row(self.b_addon, button("Show the add-on file", self._addon, icon="package-open"), None))
         for s in (st.projectChanged, st.solveChanged, st.layersChanged, st.depthChanged, st.rangeChanged, st.mediaChanged):
             s.connect(self.refresh)
         st.masksChanged.connect(lambda *_: self.refresh())
@@ -927,12 +933,14 @@ class ExportPage(Panel):
             parts += ["depth"] if r["depth"] else []
             parts += [f"{r['occluders']} occluder{'s' if r['occluders'] != 1 else ''}"] if r["occluders"] else []
             self.done.setText("Exported " + ", ".join(parts) + ".")
+        elif job == "install_addon" and e["type"] == "result":
+            self.st.notice.emit("info", f"The add-on is installed in Blender {e['result']['addon']['blender']}.", "If Blender is open, restart it. Then press N in the 3D view and open VFX Studio.")
 
     def _addon(self) -> None:
-        root = Path(__file__).resolve().parents[2]
-        z = sorted((root / "dist").glob("vfx_tracking_studio-*.zip")) or sorted(Path(__file__).resolve().parents[1].glob("vfx_tracking_studio-*.zip"))
+        from studio.export.blender import addon_zip
+        z = addon_zip()
         if z:
-            QDesktopServices.openUrl(QUrl.fromLocalFile(str(z[-1].parent)))
+            QDesktopServices.openUrl(QUrl.fromLocalFile(str(z.parent)))
         else:
             self.st.notice.emit("warning", "The add-on file has not been built.", "Run: uv run python scripts/build_addon.py")
 
@@ -984,7 +992,7 @@ class DiagnosticsPage(Panel):
     def showEvent(self, e) -> None:
         super().showEvent(e)
         h = hardware()
-        gpu = f"{h['gpu']}, {h['vram_gb']} GB, driver {h['driver']}" if h["gpu"] else "No NVIDIA GPU found. The studio uses the CPU."
+        gpu = f"{h['gpu']}, {h['vram_gb']} GB, driver {h['driver']}" if h["gpu"] else NO_NVIDIA
         self.hw.setText(f"{h['cpu']}, {h['cores']} cores\n{h['ram_gb']} GB memory\n{gpu}\n{h['os']}")
         self._models()
 
@@ -1001,6 +1009,13 @@ class DiagnosticsPage(Panel):
         self._rt = rt
         if rt["torch"] is None:
             self.mv.addWidget(label("The AI components are not installed. Run: uv sync --extra ai", "warn", wrap=True))
+        if runtime.is_offered():
+            size = sum(w["size"] for w in runtime.wheels()) / 1e9
+            on = rt["device"] == "cuda"
+            act = label("In use" if on else "Restart the studio to use it", "good") if runtime.is_ready() else button("Download", lambda: self.st.run("download_gpu", {}), icon="download")
+            act.setEnabled(runtime.is_ready() or not self.st.busy)
+            self.mv.addWidget(row(label(f"NVIDIA GPU support for AI\nMakes masks and depth many times faster. {size:.1f} GB from pytorch.org and pypi.org, with NVIDIA libraries under NVIDIA's license. "
+                                        "Tracking and decoding already use the GPU without it.", wrap=True), act, stretch=0))
         for m in MODELS.values():
             have = is_installed(m.id)
             text = label(f"{m.title}\n{m.note} {m.size / 1e6:.0f} MB, {m.license}.", wrap=True)
@@ -1081,7 +1096,7 @@ class HomePage(Panel):
         self.empty.setVisible(not items)
         h = hardware()
         self.hw.setText(f"{h['gpu']} with {h['vram_gb']} GB, used for decoding, feature detection and AI" if h["gpu"] else
-                        "No NVIDIA GPU found. Tracking runs on the CPU; AI depth and masks will be slow.")
+                        NO_NVIDIA)
 
     def _open(self, i) -> None:
         self.opened.emit(i.data(Qt.UserRole))

@@ -9,7 +9,7 @@ from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
 from PySide6.QtCore import QSettings, QSize, Qt, QTimer
-from PySide6.QtGui import QAction, QKeySequence
+from PySide6.QtGui import QAction, QIcon, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -608,8 +608,8 @@ class Window(QMainWindow):
                                 "Ctrl+1 to Ctrl+8: workspaces\nCtrl+Z, Ctrl+Shift+Z: undo and redo")
 
     def _about(self) -> None:
-        QMessageBox.information(self, "About", f"{NAME} 0.1.0\n\nAll processing happens on this computer.\n\nBuilt with COLMAP and Ceres (BSD), OpenCV (Apache-2.0), "
-                                "PyTorch (BSD), NVIDIA Warp (Apache-2.0), Qt for Python (LGPL-3.0), FFmpeg (GPL or LGPL, separate program), OpenEXR (BSD), Lucide icons (ISC).\n"
+        QMessageBox.information(self, "About", f"{NAME} 0.1.0\nFree software under the GNU GPL, version 3 or later.\n\nAll processing happens on this computer.\n\nBuilt with COLMAP and Ceres (BSD), OpenCV (Apache-2.0), "
+                                "PyTorch (BSD), NVIDIA Warp (Apache-2.0), Qt for Python (LGPL-3.0), FFmpeg (GPL), OpenEXR (BSD), Lucide icons (ISC).\n"
                                 "Models: SAM 2.1 and Depth Anything V2 Small (Apache-2.0).\n\nFull notices are in THIRD_PARTY_NOTICES.md.")
 
     def closeEvent(self, e) -> None:
@@ -647,6 +647,7 @@ def main() -> int:
     QApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(sys.argv[:1])
     app.setApplicationName(NAME)
+    app.setWindowIcon(QIcon(str(Path(__file__).resolve().parents[2] / "assets" / "icon.png")))
     theme.apply(app)
     w = Window()
 

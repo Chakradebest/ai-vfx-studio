@@ -17,7 +17,7 @@ uv run pytest tests/blender
 ```
 
 Synthetic clips are rendered once into `tests/_out`. Tests that need a GPU, models or Blender skip themselves when those are missing. Set
-`VFX_STUDIO_BLENDER` to one or more `blender.exe` paths to choose versions. `uv run ruff check .` must be clean.
+`VFX_STUDIO_BLENDER` to one or more Blender programs to choose versions. `uv run ruff check .` must be clean.
 
 **Rules**
 
@@ -33,12 +33,26 @@ Synthetic clips are rendered once into `tests/_out`. Tests that need a GPU, mode
 
 ## Release
 
+GitHub Actions (`.github/workflows/build.yml`) tests every push on Windows, macOS and Linux, packages the app, and runs a whole project
+through each package. Pushing a tag such as `v0.1.0` also publishes the files with `docs/release-notes.md`.
+
+To package by hand, use the CPU build of PyTorch, in an environment of its own:
+
 ```powershell
-uv run python scripts/build_addon.py
+uv sync --extra gpu --extra ai-cpu
 ```
 ```powershell
-uv run pyinstaller scripts/vfx_studio.spec --noconfirm
+uv run --no-sync python scripts/build_addon.py
+```
+```powershell
+uv run --no-sync python scripts/gpu_runtime.py
+```
+```powershell
+uv run --no-sync pyinstaller scripts/vfx_studio.spec --noconfirm
+```
+```powershell
+uv run --no-sync python scripts/check_package.py --models
 ```
 
-The result is `dist/VFX Studio/`, several GB because of PyTorch. FFmpeg must be installed separately. Read the FFmpeg note in
-`THIRD_PARTY_NOTICES.md` before distributing it. The build is not signed, so Windows SmartScreen will warn.
+The builds contain GPL parts of FFmpeg (x264, x265), so they are GPL. The NVIDIA build of PyTorch contains proprietary libraries and is
+therefore never bundled; the app offers it as a download.

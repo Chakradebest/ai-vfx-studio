@@ -1,38 +1,49 @@
 # AI Motion Tracking & Blender VFX Studio
 
 Turns a video into a 3D scene for Blender: solved camera, lens, point cloud, object masks and depth. Real objects in the
-footage can then cover your 3D objects at the right moments. Everything runs on your own computer.
+footage can then cover your 3D objects at the right moments. Everything runs on your own computer. Free and open source.
 
 ![A virtual object passes behind a real wall](docs/images/occlusion.jpg)
 
-## Start
+## Download
 
-1. Install [uv](https://docs.astral.sh/uv/) and FFmpeg:
-   ```powershell
-   winget install astral-sh.uv Gyan.FFmpeg
-   ```
-2. Double-click **Start VFX Studio.cmd**. The first start downloads about 4 GB of components.
-3. Optional: open **Diagnostics** and download *SAM 2.1 Small* and *Depth Anything V2 Small* (284 MB together).
+Get the file for your system from the [latest release](https://github.com/Chakradebest/ai-vfx-studio/releases/latest). FFmpeg is included.
+
+| System | File | Start |
+|---|---|---|
+| Windows 10 or 11 | `VFX-Studio-Windows-x64.zip` | Extract everything, open `VFX Studio.exe` |
+| macOS 15 or later, Apple silicon | `VFX-Studio-macOS-AppleSilicon.dmg` | Drag the app to Applications, open it |
+| Linux, x86-64 | `VFX-Studio-Linux-x64.tar.gz` | Extract, run `./VFX\ Studio` |
+
+The builds are not signed, so the first start shows a warning. **Windows:** More info, Run anyway. **macOS:** System Settings, Privacy &
+Security, Open Anyway. Then open **Diagnostics** and download *SAM 2.1 Small* and *Depth Anything V2 Small* (284 MB together) for AI masks
+and depth. With an NVIDIA GPU, also download *NVIDIA GPU support for AI* there.
+
+To run from source instead, see [Installation](docs/installation.md).
+
+## Blender add-on
+
+In the studio, open **Export** and press **Install add-on in Blender**. Or download `vfx_tracking_studio-0.1.0.zip` from the release and use
+Edit, Preferences, Add-ons, **Install from Disk**. It needs Blender 4.2 or later.
 
 ## First shot
 
 1. **New project from footage**, or drop a video into the window.
-2. **Tracking** (Ctrl+3): press **Track and solve**.
-3. **Masking** (Ctrl+5): click the object that should stand in front, press **Use this mask**, then **Propagate**.
-4. **Export** (Ctrl+7): press **Export**.
-5. In Blender 4.2 or later: Edit, Preferences, Add-ons, **Install from Disk**, choose `dist/vfx_tracking_studio-0.1.0.zip`.
-   Then press N in the 3D view, open **VFX Studio**, choose **Import project** and select `scene.json`.
+2. **Tracking**: press **Track and solve**.
+3. **Masking**: click the object that should stand in front, press **Use this mask**, then **Propagate**.
+4. **Export**: press **Export**.
+5. In Blender, press N in the 3D view, open **VFX Studio**, choose **Import project** and select `scene.json`.
 6. Add your 3D objects and render.
 
-Try it without footage: `examples/courtyard/scene/scene.json` is a finished export.
+Try it without footage: `examples/courtyard/scene/scene.json` in this repository is a finished export.
 
 ## Documentation
 
 [User guide](docs/user_guide/index.md) · [Installation](docs/installation.md) · [Troubleshooting](docs/troubleshooting.md) ·
 [Verification report](docs/verification.md) · [Benchmarks](docs/benchmarks/report.md) · [Architecture](docs/architecture/overview.md) ·
-[Scene format](docs/architecture/exchange-format.md) · [Development](docs/developer_guide/index.md)
+[Scene format](docs/architecture/exchange-format.md) · [Development](docs/developer_guide/index.md) · [Contributing](CONTRIBUTING.md)
 
 ## License
 
-The Blender add-on is GPL-3.0-or-later. **No license has been chosen for the application yet**; until its owner adds one, all rights
-are reserved. Components are listed in [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+[GPL-3.0-or-later](LICENSE), for the application and the Blender add-on. Components are listed in
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

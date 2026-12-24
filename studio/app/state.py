@@ -22,7 +22,8 @@ from studio.tracking.store import TrackStore
 JOB_TITLES = {"import_media": "Importing footage", "make_proxy": "Making proxy", "track": "Tracking", "solve": "Track and solve",
               "track_point": "Tracking point", "mask_predict": "Selecting object", "mask_suggest": "Finding objects",
               "mask_propagate": "Propagating mask", "depth": "Estimating depth", "align_depth": "Aligning depth", "export": "Exporting",
-              "download_model": "Downloading model", "benchmark": "Benchmark", "auto": "Automatic setup"}
+              "download_model": "Downloading model", "download_gpu": "Downloading GPU support",
+              "install_addon": "Installing the Blender add-on", "benchmark": "Benchmark", "auto": "Automatic setup"}
 
 
 class Worker(QObject):

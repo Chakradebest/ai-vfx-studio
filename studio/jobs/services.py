@@ -278,6 +278,26 @@ def download_model(p: Project | None, q: dict, ctx: JobContext) -> dict:
     return {"model": q["model"]}
 
 
+def download_gpu(p: Project | None, q: dict, ctx: JobContext) -> dict:
+    from studio.gpu.runtime import download
+    with ctx.stage("Downloading GPU support"):
+        download(lambda f, m: ctx.progress(f, m), lambda: ctx.cancelled)
+    return {"gpu_runtime": True}
+
+
+def install_addon(p: Project | None, q: dict, ctx: JobContext) -> dict:
+    from studio.export import blender
+    with ctx.stage("Looking for Blender"):
+        found = blender.find()
+    if not found:
+        raise StudioError("blender_missing", "Blender 4.2 or newer was not found on this computer.",
+                          "Install it from blender.org, or install the add-on file by hand in Blender's preferences.")
+    v, exe = found[0]
+    with ctx.stage("Installing the add-on"):
+        blender.install_addon(exe)
+    return {"addon": {"blender": f"{v[0]}.{v[1]}"}}
+
+
 def benchmark(p: Project | None, q: dict, ctx: JobContext) -> dict:
     from studio.diagnostics.benchmark import run_benchmark
     return {"benchmark": run_benchmark(ctx, quick=q.get("quick", True))}
@@ -297,7 +317,7 @@ def auto(p: Project, q: dict, ctx: JobContext) -> dict:
 
 
 JOBS = {f.__name__: f for f in (import_media, make_proxy, track, solve, track_point, mask_predict, mask_suggest, mask_propagate,
-                                depth, align_depth, export, download_model, benchmark, auto)}
+                                depth, align_depth, export, download_model, download_gpu, install_addon, benchmark, auto)}
 
 
 def apply_result(p: Project, r: dict, save: bool = True) -> None:
