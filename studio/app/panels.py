@@ -27,6 +27,7 @@ from PySide6.QtWidgets import (
 )
 
 from studio.app import theme
+from studio.app.glass import Flow, Pane
 from studio.app.state import JOB_TITLES, Studio
 from studio.app.widgets import (
     Panel,
@@ -55,26 +56,28 @@ NO_NVIDIA = ("Apple graphics are used for video decoding and AI. Tracking runs o
              "No NVIDIA GPU found. Tracking runs on the CPU; AI depth and masks will be slow.")
 
 
-class Tools(QWidget):
-    """Exclusive tool buttons bound to Studio.tool."""
+class Tools(Pane):
+    """Exclusive tool buttons bound to Studio.tool, in a capsule of glass over the footage."""
 
-    def __init__(self, st: Studio, items: list[tuple[str, str, str]]):
-        super().__init__()
+    def __init__(self, st: Studio, items: list[tuple[str, str, str]], source):
+        super().__init__(radius=23, source=source, texts=("text",))
         h = QHBoxLayout(self)
-        h.setContentsMargins(6, 4, 6, 4)
+        h.setContentsMargins(6, 5, 6, 5)
         h.setSpacing(2)
-        self.setFixedHeight(36)
-        self.setObjectName("glass")
-        self.setAttribute(Qt.WA_StyledBackground)
+        self.setFixedHeight(46)
         self.group = QButtonGroup(self)
         self.buttons = {}
         for key, icon, tip in items:
-            b = tool(icon, tip, checkable=True, size=18)
-            b.setFixedSize(32, 28)
+            b = tool(icon, tip, checkable=True, size=19)
+            theme.set_icon(b, icon, "text", "text")
+            b.setFixedSize(44, 36)
+            b.setProperty("flows", True)
+            b.setProperty("quietly", True)
             b.clicked.connect(lambda _=False, k=key: st.set_tool(k))
             self.group.addButton(b)
             self.buttons[key] = b
             h.addWidget(b)
+        Flow(self, list(self.buttons.values()), vertical=False)
         st.toolChanged.connect(self._sync)
 
     def _sync(self, t: str) -> None:
@@ -283,7 +286,7 @@ class TrackingPanel(Panel):
     def _toggle(self) -> None:
         on = not self.adv.isVisible()
         self.adv.setVisible(on)
-        self.adv_btn.setIcon(theme.icon("chevron-down" if on else "chevron-right"))
+        theme.set_icon(self.adv_btn, "chevron-down" if on else "chevron-right")
 
     def _show(self, k: str, v: bool) -> None:
         setattr(self.viewer, k, v)
@@ -1077,6 +1080,7 @@ class HomePage(Panel):
         self.section("Hardware")
         self.hw = label("", "label", wrap=True)
         self.add(self.hw)
+        self.v.addStretch(1)
         st.projectChanged.connect(self.refresh)
 
     def refresh(self) -> None:

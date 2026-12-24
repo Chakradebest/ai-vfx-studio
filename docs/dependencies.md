@@ -14,3 +14,5 @@
 | NumPy, SciPy | 2.5, 1.18 | BSD-3 | | | None |
 
 All had a release in 2026. The lock file is `uv.lock`.
+
+python-sounddevice 0.5 (MIT, with PortAudio) plays the interface sounds. Without it, or without a sound device, the studio is silent.

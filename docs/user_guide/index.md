@@ -70,3 +70,14 @@ your own objects stay as they are. Under **Occlusion**:
 | Occluder geometry | Flat walls at an angle, shadows | One flat shape per layer; turn on *Render* for it, or model your own and press *Use selection as occluder* |
 
 `examples/make_demo_scene.py` builds a complete shot from the example.
+
+## Look and sound
+
+**Look**, at the bottom left, or Ctrl+comma:
+
+- **Theme:** 31 themes, most with a dark and a light version. Footage and the 3D view always stay on neutral dark gray, so a theme never changes how
+  the colors of your shot look. For color work, choose *Graphite* and turn off *Color the window from the footage*.
+- **App icon:** six pictures for the window and its taskbar button.
+- **Glass:** liquid, frosted or solid, four kinds, and sliders for light, refraction, depth, dispersion, frost and splay. The tint adjusts itself so
+  that text stays readable.
+- **Motion and sounds:** both can be turned off. Sounds are calculated, not recorded.

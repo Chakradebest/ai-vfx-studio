@@ -28,6 +28,7 @@ Section: video
 Priority: optional
 Installed-Size: $(du -sk "$root/opt" | cut -f1)
 Depends: libc6 (>= 2.35), libegl1, libgl1, libopengl0, libxkbcommon0, libxkbcommon-x11-0, libdbus-1-3, libfontconfig1, libxcb-cursor0, libxcb-icccm4, libxcb-image0, libxcb-keysyms1, libxcb-randr0, libxcb-render-util0, libxcb-shape0, libxcb-xinerama0
+Recommends: libportaudio2
 Description: Camera tracking, masking and depth for Blender
  Turns a video into a camera-tracked 3D scene for Blender, so that real
  objects in the footage can cover 3D objects. Works on this computer only.

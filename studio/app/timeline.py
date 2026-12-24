@@ -50,15 +50,17 @@ class Timeline(QWidget):
 
     def paintEvent(self, _) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), theme.color("surface"))
         n = self.st.frame_count
         if not n:
             return
         p.setRenderHint(QPainter.Antialiasing)
         w, a, b = self.width(), *self.st.project.frame_range
         xa, xb = float(self._x(a)), float(self._x(b))
-        p.fillRect(QRectF(PAD, 24, w - 2 * PAD, 50), theme.color("well"))
-        p.fillRect(QRectF(xa, 24, max(1, xb - xa), 50), theme.color("raised"))
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.color("well"))
+        p.drawRoundedRect(QRectF(PAD - 4, 24, w - 2 * PAD + 8, 50), 8, 8)
+        p.setBrush(theme.color("raised"))
+        p.drawRoundedRect(QRectF(xa - 4, 24, max(1, xb - xa) + 8, 50), 8, 8)
         # ruler
         p.setFont(theme.font(11, tabular=True))
         step = next((s for s in (1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000) if s / n * w > 64), n)

@@ -21,7 +21,7 @@ Or by hand:
 
 Then `uv run vfx-studio`. The same pipeline is available as `uv run vfx-studio-cli --help`.
 
-**Linux:** Qt needs a few system libraries. On Ubuntu and Debian: `sudo apt install libegl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0`.
+**Linux:** Qt needs a few system libraries. On Ubuntu and Debian: `sudo apt install libegl1 libopengl0 libxkbcommon-x11-0 libxcb-cursor0`. Sounds need `libportaudio2`.
 
 **FFmpeg:** version 5.1 or later is used when it is installed, because it often supports more hardware. Otherwise the studio uses its own copy.
 

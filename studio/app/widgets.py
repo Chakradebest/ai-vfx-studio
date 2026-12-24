@@ -21,7 +21,8 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from studio.app import theme
+from studio.app import sounds, theme
+from studio.app.glass import LiquidButton, LiquidTool
 
 
 def label(text: str = "", role: str = "", wrap: bool = False, select: bool = False) -> QLabel:
@@ -31,7 +32,7 @@ def label(text: str = "", role: str = "", wrap: bool = False, select: bool = Fal
         w.setProperty("role", role)
     if wrap:
         w.setWordWrap(True)
-        w.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+        w.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
     if select:
         w.setTextInteractionFlags(Qt.TextSelectableByMouse)
     return w
@@ -45,12 +46,12 @@ def set_role(w: QWidget, role: str) -> None:
 
 
 def button(text: str, fn: Callable, kind: str = "", icon: str = "", tip: str = "") -> QPushButton:
-    b = QPushButton(f" {text}" if icon else text)
+    b = LiquidButton(f" {text}" if icon else text)
     b.setAccessibleName(text)
     if kind:
         b.setProperty("kind", kind)
     if icon:
-        b.setIcon(theme.icon(icon, "on_ink" if kind == "primary" else "bad" if kind == "danger" else "text2"))
+        theme.set_icon(b, icon, "on_ink" if kind == "primary" else "bad" if kind == "danger" else "text2")
         b.setIconSize(QSize(16, 16))
     if tip:
         b.setToolTip(tip)
@@ -59,8 +60,8 @@ def button(text: str, fn: Callable, kind: str = "", icon: str = "", tip: str = "
 
 
 def tool(icon: str, tip: str, fn: Callable | None = None, checkable: bool = False, size: int = 18) -> QToolButton:
-    b = QToolButton()
-    b.setIcon(theme.icon(icon, "text2", "text" if checkable else None))
+    b = LiquidTool()
+    theme.set_icon(b, icon, "text2", "text" if checkable else None)
     b.setIconSize(QSize(size, size))
     b.setToolTip(tip)
     b.setAccessibleName(tip.split("  ")[0])
@@ -75,17 +76,32 @@ def check(text: str, fn: Callable[[bool], None], value: bool = False, tip: str =
     c.setChecked(value)
     c.setToolTip(tip)
     c.toggled.connect(fn)
+    c.clicked.connect(lambda on: sounds.play("on" if on else "off"))
     return c
 
 
+class Combo(QComboBox):
+    def __init__(self):
+        super().__init__()
+        # Long entries are cut off in the closed box instead of widening the whole panel.
+        self.setSizeAdjustPolicy(QComboBox.AdjustToMinimumContentsLengthWithIcon)
+        self.setMinimumContentsLength(6)
+
+    def showPopup(self) -> None:
+        sounds.play("open")
+        super().showPopup()
+
+    def wheelEvent(self, e) -> None:
+        e.ignore()  # scrolling the panel must not change settings
+
+
 def combo(items: list[tuple[str, str]], fn: Callable[[str], None], value: str | None = None) -> QComboBox:
-    c = QComboBox()
+    c = Combo()
     for key, text in items:
         c.addItem(text, key)
     if value is not None:
         c.setCurrentIndex(max(0, c.findData(value)))
     c.activated.connect(lambda _: fn(c.currentData()))
-    c.wheelEvent = lambda e: e.ignore()  # scrolling the panel must not change settings
     return c
 
 
@@ -167,6 +183,7 @@ def clear(layout) -> None:
     while layout.count():
         it = layout.takeAt(0)
         if it.widget():
+            it.widget().hide()  # deletion waits for the event loop
             it.widget().deleteLater()
 
 

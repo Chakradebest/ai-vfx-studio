@@ -7,6 +7,8 @@ footage can then cover your 3D objects at the right moments. Everything runs on 
 
 ![A virtual object passes behind a real wall](docs/images/occlusion.jpg)
 
+![The Tracking workspace](docs/images/tracking.png)
+
 ## Download
 
 Get the file for your system from the [latest release](https://github.com/Chakradebest/ai-vfx-studio/releases/latest). FFmpeg is included.

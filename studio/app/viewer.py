@@ -87,6 +87,8 @@ class _Loader(QObject):
 
 
 class Viewer(QWidget):
+    framed = Signal(object)  # the picture that is shown now
+
     trackHover = Signal(object)
 
     def __init__(self, st: Studio, parent=None):
@@ -163,6 +165,7 @@ class Viewer(QWidget):
     @Slot(int, object)
     def _ready(self, n: int, rgb: np.ndarray) -> None:
         self.rgb, self.img, self.shown, self.error = rgb, qimage(rgb), n, ""
+        self.framed.emit(rgb)
         self._geometry()
         self._masks()
 
@@ -270,7 +273,7 @@ class Viewer(QWidget):
             out[..., 3:] = out[..., 3:] * (1 - al) + 255 * al
         if self.mode == "masking" and 0 <= self._hover_suggestion < len(self._sugg):
             a = cv2.resize(self._sugg[self._hover_suggestion][0], (ow, oh)).astype(np.float32)[..., None] / 255 * 0.5
-            c = theme.color("accent")
+            c = theme.stage("accent")
             out[..., :3] = out[..., :3] * (1 - a) + np.array([c.red(), c.green(), c.blue()]) * a
             out[..., 3:] = out[..., 3:] * (1 - a) + 255 * a
         buf = np.clip(out, 0, 255).astype(np.uint8)
@@ -315,12 +318,30 @@ class Viewer(QWidget):
         self.update()
 
     # --- painting ----------------------------------------------------------
+    def behind(self, pane) -> np.ndarray | None:
+        """The picture beneath a floating pane, for its glass to bend."""
+        from PySide6.QtCore import QPoint
+        if self.img is None or not self.isVisible():
+            return None
+        o = pane.mapToGlobal(QPoint(0, 0)) - self.mapToGlobal(QPoint(0, 0))
+        out = QImage(pane.width(), pane.height(), QImage.Format_RGB888)
+        out.fill(theme.stage("well"))
+        p = QPainter(out)
+        p.setRenderHint(QPainter.SmoothPixmapTransform)
+        p.translate(-o)
+        p.drawImage(self._rect(), self.img)
+        if self._overlay is not None:
+            p.setOpacity(self.depth_opacity if self.mode == "depth" else 1)
+            p.drawImage(self._rect(), self._overlay)
+        p.end()
+        return np.frombuffer(out.constBits(), np.uint8).reshape(out.height(), out.bytesPerLine())[:, :out.width() * 3].reshape(out.height(), out.width(), 3).copy()
+
     def paintEvent(self, _) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), theme.color("well"))
+        p.fillRect(self.rect(), theme.stage("well"))
         if self.img is None:
             text = self.error or ("Loading frame" if self.st.media_ok() else "")
-            p.setPen(theme.color("bad" if self.error else "text3"))
+            p.setPen(theme.stage("bad" if self.error else "text3"))
             p.setFont(theme.font(13))
             p.drawText(self.rect().adjusted(40, 0, -40, 0), Qt.AlignCenter | Qt.TextWordWrap, text)
             return
@@ -339,15 +360,15 @@ class Viewer(QWidget):
         if self.mode == "masking":
             self._paint_prompts(p)
         if self._box is not None:
-            p.setPen(QPen(theme.color("accent"), 1.5))
-            p.setBrush(theme.color("accent", 0.12))
+            p.setPen(QPen(theme.stage("accent"), 1.5))
+            p.setBrush(theme.stage("accent", 0.12))
             p.drawRect(self._box)
         if self.st.tool in ("brush", "erase") and self._cursor is not None:
             rad = self.brush / 2 * r.width() / self.st.project.media["width"]
             p.setBrush(Qt.NoBrush)
             p.setPen(QPen(QColor(0, 0, 0, 160), 3))
             p.drawEllipse(self._cursor, rad, rad)
-            p.setPen(QPen(theme.color("text"), 1.5, Qt.SolidLine if self.st.tool == "brush" else Qt.DashLine))
+            p.setPen(QPen(theme.stage("text"), 1.5, Qt.SolidLine if self.st.tool == "brush" else Qt.DashLine))
             p.drawEllipse(self._cursor, rad, rad)
 
     def _paint_regions(self, p: QPainter) -> None:
@@ -358,13 +379,13 @@ class Viewer(QWidget):
             path.addPolygon(poly)
             path.closeSubpath()
             p.fillPath(path, QColor(0, 0, 0, 130))
-            p.setPen(QPen(theme.color("bad"), 1.5, Qt.DashLine))
+            p.setPen(QPen(theme.stage("bad"), 1.5, Qt.DashLine))
             p.drawPath(path)
         if self._region:
-            p.setPen(QPen(theme.color("accent"), 1.5))
+            p.setPen(QPen(theme.stage("accent"), 1.5))
             pts = self._region + ([self._cursor] if self._cursor else [])
             p.drawPolyline(QPolygonF(pts))
-            p.setBrush(theme.color("accent"))
+            p.setBrush(theme.stage("accent"))
             for q in self._region:
                 p.drawEllipse(q, 3, 3)
 
@@ -374,7 +395,7 @@ class Viewer(QWidget):
             self._paint_user_points(p)
             return
         xy = self._to_widget(d["xy"])
-        colors = {0: theme.color("text3"), 1: theme.color("good"), 2: theme.color("warn"), 3: theme.color("bad", 0.7)}
+        colors = {0: theme.stage("text3"), 1: theme.stage("good"), 2: theme.stage("warn"), 3: theme.stage("bad", 0.7)}
         for s, c in colors.items():
             m = np.flatnonzero(d["state"] == s)
             if not len(m):
@@ -395,12 +416,12 @@ class Viewer(QWidget):
         if self.show_errors:
             m = np.flatnonzero(np.isfinite(d["err"]))
             e = self._to_widget(d["proj"][m])
-            p.setPen(QPen(theme.color("bad"), 1.2))
+            p.setPen(QPen(theme.stage("bad"), 1.2))
             # Errors are fractions of a pixel, so they are drawn ten times longer.
             p.drawLines([QLineF(a[0], a[1], a[0] + 10 * (b[0] - a[0]), a[1] + 10 * (b[1] - a[1])) for a, b in zip(xy[m], e)])
         if self.st.selected:
             p.setBrush(Qt.NoBrush)
-            p.setPen(QPen(theme.color("accent"), 2))
+            p.setPen(QPen(theme.stage("accent"), 2))
             for i in np.flatnonzero(np.isin(d["ids"], list(self.st.selected))):
                 p.drawEllipse(QPointF(*xy[i]), 7, 7)
         self._paint_user_points(p)
@@ -415,7 +436,7 @@ class Viewer(QWidget):
                 q = z["xy"][k[0]] if len(k) else None
             if q is not None:
                 a = QPointF(*self._to_widget(q))
-                p.setPen(QPen(theme.color("accent"), 2))
+                p.setPen(QPen(theme.stage("accent"), 2))
                 p.drawLine(a + QPointF(-8, 0), a + QPointF(8, 0))
                 p.drawLine(a + QPointF(0, -8), a + QPointF(0, 8))
 
@@ -423,8 +444,8 @@ class Viewer(QWidget):
         r = self._rect()
         for x, y, lab in self.prompts:
             c = QPointF(r.x() + x * r.width(), r.y() + y * r.height())
-            p.setPen(QPen(theme.color("on_ink"), 2))
-            p.setBrush(theme.color("good" if lab else "bad"))
+            p.setPen(QPen(theme.stage("on_ink"), 2))
+            p.setBrush(theme.stage("good" if lab else "bad"))
             p.drawEllipse(c, 7, 7)
             p.drawLine(c + QPointF(-3, 0), c + QPointF(3, 0))
             if lab:

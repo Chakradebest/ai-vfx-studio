@@ -17,6 +17,7 @@ dependencies = [
   "nvidia-ml-py>=13",
   "openexr>=3.3",
   "imageio-ffmpeg>=0.6",
+  "sounddevice>=0.5",
 ]
 
 [project.optional-dependencies]

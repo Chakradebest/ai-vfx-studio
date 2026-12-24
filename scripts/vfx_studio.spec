@@ -10,12 +10,12 @@ from PyInstaller.utils.hooks import collect_all, collect_data_files, copy_metada
 root = Path(SPECPATH).parent
 version = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
 datas = [(str(root / "studio/app" / f), "studio/app") for f in ("icons.json", "check.svg", "chevron.svg", "LUCIDE_LICENSE.txt")]
-datas += [(str(root / "assets/icon.png"), "assets")]
+datas += [(str(root / "assets/icon.png"), "assets"), (str(root / "assets/icons"), "assets/icons")]
 datas += [(str(f), "studio") for f in (root / "dist").glob("vfx_tracking_studio-*.zip")]
 datas += [(str(root / f), ".") for f in ("LICENSE", "THIRD_PARTY_NOTICES.md")]
 datas += [(str(f), "studio/gpu") for f in (root / "studio/gpu").glob("gpu_runtime.json")]
 binaries, hidden = [], []
-for pkg in ("warp", "pycolmap", "imageio_ffmpeg"):
+for pkg in ("warp", "pycolmap", "imageio_ffmpeg", "_sounddevice_data"):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -26,7 +26,7 @@ binaries += [(str(f), str(f.parent.relative_to(site))) for f in (site / "nvidia"
 # PyInstaller collects only lib*.so on Linux, and Warp calls its library warp.so.
 binaries += [(str(f), "warp/bin") for f in (site / "warp/bin").glob("*.so")]
 datas += collect_data_files("kernels")
-hidden += ["OpenEXR", "transformers.models.sam2", "transformers.models.sam2_video", "transformers.models.depth_anything", "transformers.models.dinov2",
+hidden += ["OpenEXR", "sounddevice", "_sounddevice", "scipy.signal", "transformers.models.sam2", "transformers.models.sam2_video", "transformers.models.depth_anything", "transformers.models.dinov2",
            "transformers.models.sam2.modeling_sam2", "transformers.models.sam2.configuration_sam2",
            "transformers.models.sam2_video.modeling_sam2_video", "transformers.models.sam2_video.configuration_sam2_video",
            "transformers.models.depth_anything.modeling_depth_anything", "transformers.models.depth_anything.configuration_depth_anything",

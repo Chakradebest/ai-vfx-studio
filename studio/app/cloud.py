@@ -105,7 +105,7 @@ class CloudView(QWidget):
 
     def paintEvent(self, _) -> None:
         p = QPainter(self)
-        p.fillRect(self.rect(), theme.color("well"))
+        p.fillRect(self.rect(), theme.stage("well"))
         s = self.st.solve
         if s is None:
             return
@@ -115,14 +115,14 @@ class CloudView(QWidget):
         n = 20
         c = np.round(self.target[:2] / g) * g
         t = np.arange(-n, n + 1) * g
-        p.setPen(QPen(theme.color("line"), 1))
+        p.setPen(QPen(theme.stage("line"), 1))
         z0 = np.zeros(len(t))
         self._lines(p, np.stack([c[0] + t, z0 + c[1] - n * g, z0], 1), np.stack([c[0] + t, z0 + c[1] + n * g, z0], 1))
         self._lines(p, np.stack([z0 + c[0] - n * g, c[1] + t, z0], 1), np.stack([z0 + c[0] + n * g, c[1] + t, z0], 1))
         for ax, col in ((0, "bad"), (1, "good"), (2, "accent")):
             e = np.zeros((1, 3))
             e[0, ax] = self.dist * 0.1
-            p.setPen(QPen(theme.color(col), 2))
+            p.setPen(QPen(theme.stage(col), 2))
             self._lines(p, np.zeros((1, 3)), e)
         self._points(p)
         # camera path, broken where frames are unsolved
@@ -132,13 +132,13 @@ class CloudView(QWidget):
         a, b = ctr[::step][:-1], ctr[::step][1:]
         m = ok[:-1] & ok[1:]
         if not self.through_camera:
-            p.setPen(QPen(theme.color("text2"), 1.6))
+            p.setPen(QPen(theme.stage("text2"), 1.6))
             self._lines(p, a[m], b[m])
             self._frustum(p, s.index(self.st.frame))
         for k, i in enumerate(self.picks):
             uv = self._project(self._xyz[i:i + 1])[0][0]
             if np.isfinite(uv).all():
-                p.setPen(QPen(theme.color("accent"), 2))
+                p.setPen(QPen(theme.stage("accent"), 2))
                 p.setBrush(Qt.NoBrush)
                 p.drawEllipse(QPointF(*uv), 7, 7)
                 p.setFont(theme.font(12, 600))
@@ -158,7 +158,7 @@ class CloudView(QWidget):
             c = np.clip(s.rgb[m].astype(int) + 30, 0, 255).astype(np.uint8)
         else:
             v = s.conf[m] if self.color_by == "confidence" else 1 - np.clip(s.point_err[m] / 1.5, 0, 1)
-            lo, hi = (np.array(theme.color(k).getRgb()[:3], float) for k in ("bad", "good"))
+            lo, hi = (np.array(theme.stage(k).getRgb()[:3], float) for k in ("bad", "good"))
             c = (lo + (hi - lo) * v[:, None]).astype(np.uint8)
         o = np.argsort(-z)
         uv, c = uv[o], c[o]
@@ -177,13 +177,13 @@ class CloudView(QWidget):
         x, y = info["width"] / 2 / f * d, info["height"] / 2 / f * d
         cs = np.array([[-x, y, -d], [x, y, -d], [x, -y, -d], [-x, -y, -d]]) @ m[:3, :3].T + m[:3, 3]
         o = np.repeat(m[None, :3, 3], 4, 0)
-        p.setPen(QPen(theme.color("accent"), 1.6))
+        p.setPen(QPen(theme.stage("accent"), 1.6))
         self._lines(p, o, cs)
         self._lines(p, cs, np.roll(cs, -1, 0))
         up = np.array([[-x * 0.3, y * 1.15, -d], [x * 0.3, y * 1.15, -d], [0, y * 1.5, -d]]) @ m[:3, :3].T + m[:3, 3]
         uv = self._project(up)[0]
         if np.isfinite(uv).all():
-            p.setBrush(theme.color("accent"))
+            p.setBrush(theme.stage("accent"))
             p.drawPolygon(QPolygonF([QPointF(*q) for q in uv]))
 
     # --- interaction -------------------------------------------------------

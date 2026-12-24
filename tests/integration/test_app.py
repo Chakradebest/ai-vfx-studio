@@ -206,6 +206,30 @@ def test_missing_media_disables_processing(win, tmp_path):
     assert w.panels["media"].relink.isVisibleTo(w.panels["media"]) and not w.panels["tracking"].go.isEnabled()
 
 
+def test_appearance_changes_at_once_and_is_kept(win):
+    from studio.app import look, theme
+    from studio.app.appearance import Appearance
+    d = Appearance(win)
+    d.show()
+    before = win.grab().toImage()
+    d.swatches["sunset"].click()
+    until(lambda: theme.T["accent"] == "#FF9F70")
+    QApplication.processEvents()
+    assert win.grab().toImage() != before and look.load().theme == "sunset"
+    for b in d.surface.group.buttons() + d.preset.group.buttons() + d.mode.group.buttons():
+        b.click()
+    d.sliders["frost"].setValue(70)
+    until(lambda: look.load().glass["frost"] == 70)
+    for key in ("tracking", "scene", "masking", "depth", "export", "diagnostics", "home"):  # everything draws in the new look
+        win.go(key)
+        win.grab()
+    for b in d.findChildren(QToolButton) + d.findChildren(QPushButton):
+        assert b.accessibleName() or b.text()
+    look.prefs = look.Prefs()
+    d._apply()
+    d.close()
+
+
 def test_every_control_is_connected_and_named(win):
     for b in win.findChildren(QPushButton) + win.findChildren(QToolButton):
         if b.objectName().startswith("qt_"):
