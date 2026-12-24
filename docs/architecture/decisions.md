@@ -28,4 +28,8 @@ Made 2026-12-23 on the machine described in `docs/environment.md`.
 13. **Lens center only when proven.** It is refined when it moves by more than four standard deviations; on weak footage it would absorb noise.
 14. **GPL-3.0-or-later.** The add-on must be GPL, and the builds contain GPL parts of FFmpeg. One license for everything is simplest.
 15. **NVIDIA libraries are a separate download.** They are proprietary and over 2 GB, so the builds contain the CPU version of PyTorch.
-16. **Analytics:** none. PostHog was optional and nothing in the application needs it.
+16. **The floor is the level plane with nothing beneath it.** Counting points alone failed when little floor was in view and preferred roofs from the air.
+   Up comes from the cameras' right axes, which stay level however far the camera looks down.
+17. **Clicking places objects.** A wrong distance looks exactly like bad tracking. The add-on therefore finds the surface under a click: the known floor,
+   unless tracked points of something nearer enclose the click.
+18. **Analytics:** none. PostHog was optional and nothing in the application needs it.

@@ -326,13 +326,15 @@ class Studio(QObject):
         self.solveChanged.emit()
         self.depthChanged.emit()
 
-    def set_alignment(self, m: np.ndarray, metric: bool | None = None, note: str | None = None) -> None:
+    def set_alignment(self, m: np.ndarray, metric: bool | None = None, note: str | None = None, floor: bool | None = None) -> None:
         self.checkpoint()
         self.project.data["alignment"] = np.asarray(m).tolist()
         if metric is not None:
             self.project.data["scene"]["metric"] = metric
         if note is not None:
             self.project.data["scene"]["scale_note"] = note
+        if floor is not None:
+            self.project.data["scene"]["floor"] = floor
         self.save()
         self.solveChanged.emit()
 

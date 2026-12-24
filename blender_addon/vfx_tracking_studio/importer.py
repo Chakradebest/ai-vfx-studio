@@ -12,7 +12,7 @@ import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Matrix, Vector
 
-from . import compat, exchange
+from . import compat, exchange, surface
 
 TAG = "vfxts"
 
@@ -276,3 +276,56 @@ def verify(scene, man, root):
             err[i] = np.hypot(p.x * w - uv[i, 0], (1 - p.y) * h - uv[i, 1])
     scene.frame_set(now)
     return {"points": len(err), "mean": float(err.mean()), "max": float(err.max())}
+
+
+def has_floor(man):
+    s = man["scene"]
+    return bool(s.get("floor", "detected floor" in s.get("scale_note", "")))
+
+
+def _corners(ob):
+    return np.array([ob.matrix_world @ Vector(c) for c in ob.bound_box])
+
+
+def place(context, ob, origin, direction):
+    """Set an object down on the real surface along a view ray. Returns the kind of surface, or None without tracked points there."""
+    man, root = exchange.load(bpy.path.abspath(context.scene.vfxts.path))
+    if not man.get("points"):
+        raise exchange.ManifestError(["This export has no point cloud. Turn on Point cloud in the studio and export again."])
+    with np.load(exchange.safe_join(root, man["points"]["file"]), allow_pickle=False) as z:
+        xyz, conf = z["xyz"], z["confidence"]
+    if len(xyz) > 200:
+        xyz = xyz[conf >= np.quantile(conf, 0.15)]
+    hit = surface.surface_at(xyz, origin, direction, has_floor(man))
+    if hit is None:
+        return None
+    position, normal, kind = hit
+    # Scenes without a measured scale can be tiny or huge. An object that would fill the view is made a sensible size.
+    size, away = max(ob.dimensions), float(np.linalg.norm(position - np.array(origin)))
+    if size > 0.45 * away or (0 < size < 0.004 * away):
+        ob.scale = ob.scale * (0.14 * away / size)
+        context.view_layer.update()
+    m = ob.matrix_world.copy()
+    m.translation = m.translation + Vector(surface.rest_on(_corners(ob), position, normal))
+    ob.matrix_world = m
+    context.view_layer.update()
+    return kind
+
+
+def shadow_floor(context, man, ob):
+    """A plane under the object that renders only the shadows falling on it."""
+    c = _corners(ob)
+    half = 6 * float((c.max(0) - c.min(0)).max())
+    v = [(-half, -half, 0), (half, -half, 0), (half, half, 0), (-half, half, 0)]
+    role = "shadow:" + ob.name
+    me = bpy.data.meshes.new("Shadow floor")
+    me.from_pydata(v, [], [(0, 1, 2, 3)])
+    me.update()
+    coll = collection(context.scene, man, "root", "VFX %s" % man["project"]["name"])
+    floor = _object(man, role, "Shadow floor", me, coll)
+    middle = (c.min(0) + c.max(0)) / 2
+    floor.location = (middle[0], middle[1], c[:, 2].min())
+    floor.is_shadow_catcher = True
+    floor.display_type = "BOUNDS"
+    floor.hide_select = True
+    return floor

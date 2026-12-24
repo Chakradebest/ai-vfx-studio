@@ -155,7 +155,10 @@ def solve(p: Project, q: dict, ctx: JobContext) -> dict:
     write_json(p.solve_dir(sid) / "solve.json", meta)
     entry = {k: meta[k] for k in ("id", "label", "created", "kind", "metrics", "focal_confidence", "focal_uncertainty",
                                   "seconds", "track_key", "settings")}
-    entry.update(focal_px=meta["intrinsics"]["fx"], alignment=m.tolist(), scale_note=note["note"], metric=False)
+    entry.update(focal_px=meta["intrinsics"]["fx"], alignment=m.tolist(), scale_note=note["note"], metric=False, floor=note["ground"])
+    if not note["ground"] and meta["kind"] in ("free", "zoom"):
+        ctx.warn("no_floor", "No floor was found in this shot, so the ground in Blender is only a guess.",
+                 "In Scene, pick three points on the ground and press Set as ground. Or use Place on footage in Blender.")
     return {"tracks": tr, "solve": entry}
 
 
@@ -356,7 +359,8 @@ def activate_solve(p: Project, solve_id: str) -> None:
     e = next(s for s in p.data["solves"] if s["id"] == solve_id)
     p.data["active_solve"] = solve_id
     p.data["alignment"] = e["alignment"]
-    p.data["scene"] = {"metric": e.get("metric", False), "scale_note": e.get("scale_note", "")}
+    p.data["scene"] = {"metric": e.get("metric", False), "scale_note": e.get("scale_note", ""),
+                       "floor": e.get("floor", "detected floor" in e.get("scale_note", ""))}
 
 
 def keep_alignment(p: Project) -> None:
@@ -365,3 +369,4 @@ def keep_alignment(p: Project) -> None:
         if s["id"] == p.data["active_solve"] and p.data["alignment"]:
             s["alignment"], s["metric"] = p.data["alignment"], p.data["scene"]["metric"]
             s["scale_note"] = p.data["scene"].get("scale_note", "")
+            s["floor"] = p.data["scene"].get("floor", False)

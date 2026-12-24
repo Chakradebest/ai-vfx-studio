@@ -30,12 +30,14 @@ BLENDER = ("1. Press the button below once. Close Blender first.\n"
            "2. Open Blender, move the mouse over the 3D view and press N. Open the VFX Studio tab.\n"
            "3. Press Import project and choose scene.json from your export folder.\n"
            "4. Press Numpad 0 to look through the solved camera.\n"
-           "5. Add an object with Shift+A and place it near the dots, which are real points from your footage.\n"
+           "5. Add an object with Shift+A. Press Place on footage in the VFX Studio tab and click the spot where it should stand.\n"
            "6. Press Space to play and F12 to render a frame. Ctrl+F12 renders the whole shot.")
 PROBLEMS = (
     ("Poor solve", "Set Quality to High and solve again. In Tracking, press R and draw around moving cars or people so they are ignored."),
     ("Insufficient parallax", "The camera only turned in place. Film again while moving sideways or around things."),
-    ("The object slides in Blender", "Red bars in the Tracking timeline are uncertain frames. Enter the focal length if you know it, and solve again."),
+    ("The object slides in Blender", "It is probably at the wrong distance. Select it, press Place on footage and click the surface it should stand on. "
+     "If it still slides, look for red bars in the Tracking timeline: those frames are uncertain."),
+    ("No floor was found", "The ground in Blender is then a guess. In Scene, pick three points on the ground and press Set as ground, or always use Place on footage."),
     ("A mask covers the wrong thing", "In Masking, change Order under Depth order. In Blender, change the layer's distance under Occlusion."),
     ("There is no VFX Studio tab in Blender", "Restart Blender after installing the add-on, then press N with the mouse over the 3D view."),
 )

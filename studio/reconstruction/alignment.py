@@ -57,10 +57,94 @@ def fit_plane(p: np.ndarray, threshold: float, normal: np.ndarray | None = None,
     return nn, float(dd), best
 
 
+def _up_direction(r_wc: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Best guess of up, and the mean direction to the right.
+
+    Cameras look up and down far more than they lean sideways, so their right axes are nearly level. When the camera turns, those
+    axes alone fix the vertical, however far down it looks. When it does not, the picture's own vertical decides.
+    """
+    seen = -r_wc[:, 1].mean(0)
+    seen /= np.linalg.norm(seen)
+    x = r_wc[:, 0]
+    m = x.T @ x / len(x) + 0.004 * (np.eye(3) - np.outer(seen, seen))
+    up = np.linalg.eigh(m)[1][:, 0]
+    right = x.mean(0)
+    return (up if up @ seen > 0 else -up), right / max(np.linalg.norm(right), 1e-9)
+
+
+def find_floor(r_wc: np.ndarray, centers: np.ndarray, xyz: np.ndarray, conf: np.ndarray):
+    """The floor as (normal, offset, inliers), or None.
+
+    A floor is level, below every camera, holds a fair share of the points, and has almost nothing beneath it. The last rule
+    tells it apart from tables and roofs, and lets it be found when only a strip of it is in view.
+    """
+    use = xyz[conf >= np.quantile(conf, 0.15)] if len(xyz) > 50 else xyz
+    if len(use) < 40:
+        return None
+    up, right = _up_direction(r_wc)
+    mid = centers[len(centers) // 2]
+    dist = float(np.median(np.linalg.norm(use - mid, axis=1)))
+    # Points far beyond the scene are uncertain and would only add noise.
+    use = use[np.linalg.norm(use - mid, axis=1) < 6 * dist]
+    turns = float(np.linalg.svd(r_wc[:, 0], compute_uv=False)[1] / np.sqrt(len(r_wc)))  # how well the right axes fix the vertical
+    limit = 12.0 if turns > 0.12 else 30.0
+    rng = np.random.default_rng(0)
+    # The floor is low, and may hold only a few of the points, so low points are tried far more often.
+    low = np.argsort(use @ up)
+    tri = np.concatenate([use[low[rng.integers(0, max(12, int(share * len(use))), (3000, 3))]] for share in (0.06, 0.2, 1.0)])
+    n = np.cross(tri[:, 1] - tri[:, 0], tri[:, 2] - tri[:, 0])
+    ln = np.linalg.norm(n, axis=1)
+    ok = ln > 1e-9 * dist**2
+    n, tri = n[ok] / ln[ok, None], tri[ok]
+    n = np.where((n @ up)[:, None] < 0, -n, n)
+    ok = (n @ up > np.cos(np.radians(limit))) & (np.abs(n @ right) < np.sin(np.radians(12)))
+    n, tri = n[ok], tri[ok]
+    if not len(n):
+        return None
+    d = -np.einsum("ij,ij->i", n, tri[:, 0])
+    thr = 0.010 * dist
+    best, top = None, 0.0
+    for k in range(0, len(n), 500):
+        h = use @ n[k:k + 500].T + d[k:k + 500]
+        # Exact fits count more than near ones, so the foot of a wall cannot tilt the plane.
+        on, under = (1 / (1 + (h / (0.15 * thr)) ** 2) * (np.abs(h) < thr)).sum(0), (h < -3 * thr).sum(0)
+        above = (centers @ n[k:k + 500].T + d[k:k + 500]).min(0) > 2 * thr
+        score = np.where(above, (on - 3.0 * under) * (n[k:k + 500] @ up) ** 2, -1)
+        j = int(np.argmax(score))
+        if score[j] > top:
+            best, top = (n[k + j], d[k + j]), float(score[j])
+    if best is None:
+        return None
+    nn, dd = best
+    # Refine with weights that fade out, so points on objects standing on the floor do not lift it.
+    w = np.abs(use @ nn + dd) < 0.4 * thr
+    for _ in range(12):
+        if w.sum() < 12:
+            return None
+        p, sigma = use[w], max(1.5 * float(np.median(np.abs(use[w] @ nn + dd))), 1e-9)
+        g = 1 / (1 + ((p @ nn + dd) / sigma) ** 2) ** 2
+        c = (g[:, None] * p).sum(0) / g.sum()
+        v = np.linalg.svd((p - c) * np.sqrt(g)[:, None], full_matrices=False)[2][2]
+        nn = v if v @ nn > 0 else -v
+        dd = -float(nn @ c)
+        w = np.abs(use @ nn + dd) < max(3 * sigma, 0.1 * thr)
+    h = use @ nn + dd
+    on = np.abs(h) < thr
+    # A floor is a thin layer. The feet of walls also lie near a level plane, but spread evenly upward.
+    thin = (np.abs(h) < 0.3 * thr).sum() > 0.55 * on.sum()
+    dense = on.sum() > 1.6 * ((h > thr) & (h < 4 * thr)).sum()
+    if not (thin or dense):
+        return None
+    under = (use @ nn + dd < -3 * thr).mean()
+    spread = np.linalg.svd(use[on] - use[on].mean(0), compute_uv=False)[1] / np.sqrt(max(1, on.sum())) if on.sum() > 3 else 0
+    if on.sum() < max(20, 0.02 * len(use)) or under > 0.04 or spread < 0.04 * dist or (centers @ nn + dd).min() <= 0 or nn @ up < np.cos(np.radians(limit + 5)):
+        return None
+    return nn, dd, on
+
+
 def auto_align(r_wc: np.ndarray, centers: np.ndarray, xyz: np.ndarray, conf: np.ndarray, kind: str = "free"):
     """Guess up, ground, origin and a practical scale. Returns (4x4, info)."""
-    up = -r_wc[:, 1].mean(0)  # image y points down
-    up /= np.linalg.norm(up)
+    up, _ = _up_direction(r_wc)
     mid = len(r_wc) // 2
     forward = r_wc[mid, 2]
     if kind != "free" and kind != "zoom":
@@ -69,19 +153,18 @@ def auto_align(r_wc: np.ndarray, centers: np.ndarray, xyz: np.ndarray, conf: np.
             {"ground": False, "note": "Tripod shot: position and scale are not measurable."}
     good = xyz[conf >= np.quantile(conf, 0.3)] if len(xyz) > 50 else xyz
     dist = float(np.median(np.linalg.norm(good - centers[mid], axis=1)))
-    # A floor is a well populated plane, roughly level, below every camera.
-    height = (centers - centers.mean(0)) @ up
-    below = good[(good - centers.mean(0)) @ up < height.min() - 0.02 * dist]
-    plane = fit_plane(below, 0.012 * dist, up) if len(below) > 40 else None
-    ground = plane is not None and plane[2].sum() > max(40, 0.12 * len(good))
-    if ground:
-        n, d, _ = plane
-        cam_h = float(centers[mid] @ n + d)
-        scale = 1.6 / cam_h if cam_h > 0 else 6 / dist
+    floor = find_floor(r_wc, centers, xyz, conf)
+    if floor:
+        n, d, _ = floor
+        heights = centers @ n + d
+        # A hand-held camera stays near one height. One that climbs a lot, or looks down from far above, flies.
+        flies = np.ptp(heights) > 0.45 * np.median(heights) and np.ptp(heights) > 0.15 * dist
+        assumed = 30.0 if flies else 1.6
+        scale = assumed / float(np.median(heights))
         rot = _frame_from_up(n, forward)
         look = centers[mid] + forward * dist
         origin = look - (look @ n + d) * n
-        note = "Scale assumes the camera was 1.6 m above the detected floor. Set a known distance for real scale."
+        note = f"Scale assumes the camera was {assumed:g} m above the detected floor. Set a known distance for real scale."
     else:
         rot = _frame_from_up(up, forward)
         scale = 6 / dist
@@ -90,7 +173,7 @@ def auto_align(r_wc: np.ndarray, centers: np.ndarray, xyz: np.ndarray, conf: np.
         low = np.quantile((good - origin) @ up, 0.03)
         origin = origin + low * up
         note = "No floor was detected. Scale is arbitrary."
-    return similarity_matrix(scale, rot, -scale * rot @ origin), {"ground": bool(ground), "note": note}
+    return similarity_matrix(scale, rot, -scale * rot @ origin), {"ground": floor is not None, "note": note}
 
 
 def set_ground(m: np.ndarray, pts: np.ndarray, above: np.ndarray) -> np.ndarray:

@@ -1,6 +1,6 @@
 schema_version = "1.0.0"
 id = "vfx_tracking_studio"
-version = "0.1.0"
+version = "0.2.0"
 name = "VFX Tracking Studio"
 tagline = "Import solved cameras, points, masks and depth for compositing"
 maintainer = "AI Motion Tracking & Blender VFX Studio"

@@ -34,7 +34,7 @@ Then `uv run vfx-studio`. The same pipeline is available as `uv run vfx-studio-c
 | Camera solve | CPU | CPU | CPU |
 | AI masks and depth | GPU | GPU (Metal) | CPU, slow |
 
-**Blender add-on:** `uv run python scripts/build_addon.py` writes `dist/vfx_tracking_studio-0.1.0.zip`. Then use the button in Export, or in
+**Blender add-on:** `uv run python scripts/build_addon.py` writes `dist/vfx_tracking_studio-0.2.0.zip`. Then use the button in Export, or in
 Blender Edit, Preferences, Add-ons, Install from Disk.
 
 **Stored data:** models, logs, settings and recent projects in `.ai-vfx-studio` in your home folder (change with `VFX_STUDIO_HOME`).

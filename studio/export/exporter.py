@@ -89,6 +89,8 @@ def check(project: Project) -> list[dict]:
         add("info", "This is a tripod solve: point positions and camera distance are not real.")
     if not project.data["scene"]["metric"]:
         add("info", "Scene scale is an assumption. Set a known distance in Scene for real units.")
+    if not project.data["scene"].get("floor", True) and s.meta["kind"] in ("free", "zoom"):
+        add("warning", "The ground is a guess, because no floor was found.", "Set it in Scene, or use Place on footage in Blender, so objects do not slide.")
     info = project.media
     why = needs_plate(info, s.k)
     if why and "plate" in project.data["export"]["include"]:
@@ -232,6 +234,7 @@ def export_scene(project: Project, target: Path, ctx: JobContext | None = None) 
                            "max_displacement_px": k.max_distortion_px()},
             "conventions": exchange.CONVENTIONS,
             "scene": {"metric": bool(project.data["scene"]["metric"]), "scale_note": project.data["scene"].get("scale_note", ""),
+                      "floor": bool(project.data["scene"].get("floor", "detected floor" in project.data["scene"].get("scale_note", ""))),
                       "solver_to_scene": align.tolist(), "kind": solve.meta["kind"], "typical_distance": _typical(solve, scale)},
             "points": None, "plate": None, "masks": [], "depth": None, "occluders": [],
             "solve": {"id": solve.meta["id"], "metrics": solve.meta["metrics"], "warnings": solve.meta["warnings"],

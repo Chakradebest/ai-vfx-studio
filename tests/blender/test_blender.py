@@ -91,6 +91,77 @@ def test_import_and_render(export, exe, tmp_path):
         h.write(json.dumps({"blender": r["version"], "clip": kind, **r["verify"], "wrong_fraction": float(wrong), "areas": a}) + "\n")
 
 
+COLORS = [(1, 0, 0), (0, 1, 0), (0, 0, 1), (1, 1, 0), (0, 1, 1), (1, 0, 1)]
+PLACES = ("floor", "floor", "back", "wall", "crate_front", "crate_side")
+
+
+@pytest.mark.parametrize("exe", blenders(), ids=lambda p: p.parent.name)
+def test_still_objects_stay_locked_to_the_footage(export, exe, tmp_path):
+    """The promise of the whole program. Markers are put on real surfaces by clicking and must stay there in the finished pictures."""
+    folder, sc, kind = export
+    key, frames = 30, list(range(0, 60, 6)) + [59]
+    man = json.loads((folder / "scene.json").read_text())
+    c = man["camera"]
+    size = (c["width"], c["height"])
+    maps = sc.k.undistort_map() if kind == "distorted" else None
+    # Spots in the middle of named surfaces, so that what is really under every click is known.
+    _, depth, which = render(sc, key, False)
+    names, clicks, rng = [q.name for q in sc.quads], [], np.random.default_rng(3)
+    if maps:
+        which = cv2.remap(which.astype(np.float32), *maps, cv2.INTER_NEAREST, borderValue=-1).astype(int)
+    for name in PLACES:
+        m = (which == names.index(name)).astype(np.uint8)
+        m[:40], m[-40:], m[:, :60], m[:, -60:] = 0, 0, 0, 0
+        for u, v in clicks:
+            cv2.circle(m, (int(u), int(v)), 90, 0, -1)
+        inside = cv2.distanceTransform(m, cv2.DIST_L2, 5)
+        ys, xs = np.nonzero(inside >= max(3.0, 0.7 * inside.max()))
+        if not len(xs):  # this surface is not in the shot
+            continue
+        k = rng.integers(len(xs))
+        clicks.append((float(xs[k]) + 0.5, float(ys[k]) + 0.5))
+    truth = []
+    for u, v in clicks:
+        d = cv2.remap(depth.astype(np.float32), *maps, cv2.INTER_NEAREST) if maps else depth
+        z = float(d[int(v), int(u)])
+        k = sc.k
+        n = np.array([(u - k.cx) / k.fx, (v - k.cy) / k.fy, 1.0])
+        truth.append(sc.r_wc[key].T @ (n * z - sc.t_wc[key]))
+    (tmp_path / "ask.json").write_text(json.dumps({"frame": key + 1, "clicks": clicks, "colors": COLORS, "frames": [i + 1 for i in frames]}))
+    subprocess.run([str(exe), "-b", "--factory-startup", "--python-exit-code", "3", "--python", str(ROOT / "tests/blender/run_lock.py"), "--",
+                    str(ROOT / "blender_addon"), str(folder / "scene.json"), str(tmp_path / "ask.json"), str(tmp_path)], check=True, capture_output=True, timeout=500)
+    r = json.loads((tmp_path / "lock.json").read_text())
+    assert r["ok"], r.get("error")
+    assert r["placed"] in ("floor", "surface") and r["shadow_floors"] == 1 and 0.004 < r["size"] < 0.46
+    if r["placed"] == "floor":
+        assert abs(r["foot"]) < 1e-4, "an object placed on the floor must touch it"
+    if kind == "plain":
+        assert r["kinds"][:2] == ["floor", "floor"] and "surface" in r["kinds"]
+    err = []
+    for i in frames:
+        img = read_image(tmp_path / f"lock_{i + 1:06d}.png").astype(float) / 255
+        _, d, _ = render(sc, i, False)
+        for j, (p, col) in enumerate(zip(truth, COLORS)):
+            q = sc.r_wc[i] @ p + sc.t_wc[i]
+            u, v = sc.k.fx * q[0] / q[2] + sc.k.cx, sc.k.fy * q[1] / q[2] + sc.k.cy
+            if not (30 < u < size[0] - 30 and 30 < v < size[1] - 30):
+                continue
+            a, b = int(u), int(v)
+            box = img[b - 22:b + 23, a - 22:a + 23]
+            m = np.clip(1 - np.abs(box - col).max(2) * 2.5, 0, 1)
+            m[m < 0.5] = 0
+            if m.sum() < 12:
+                continue
+            y, x = np.mgrid[0:45, 0:45] + 0.5
+            err.append((i, j, float(np.hypot((m * x).sum() / m.sum() + a - 22 - u, (m * y).sum() / m.sum() + b - 22 - v))))
+    e = np.array(err)
+    with open(ROOT / "tests" / "_out" / "lock.jsonl", "a") as h:
+        h.write(json.dumps({"blender": exe.parent.name, "clip": kind, "on": [names[which[int(v), int(u)]] for u, v in clicks], "kinds": r["kinds"], "measured": len(e), "median_px": round(float(np.median(e[:, 2])), 3),
+                            "worst_px": round(float(e[:, 2].max()), 3), "by_marker": [round(float(e[e[:, 1] == j, 2].max()), 2) if (e[:, 1] == j).any() else None for j in range(6)]}) + "\n")
+    assert len(e) >= 7 * len(clicks), "markers must be found in most pictures"
+    assert np.median(e[:, 2]) < 0.6 and e[:, 2].max() < 2.0, e[e[:, 2] > 1.5]
+
+
 @pytest.mark.parametrize("exe", blenders(), ids=lambda p: p.parent.name)
 def test_extension_package_is_valid(exe, tmp_path):
     import build_addon

@@ -513,7 +513,8 @@ class ScenePanel(Panel):
         u = "m" if d["metric"] else "units"
         path = float(np.linalg.norm(np.diff(self.cloud._cams[:, :3, 3], axis=0), axis=1).sum())
         self.info.setText(f"{len(s.xyz):,} points across {size[0]:.2f} × {size[1]:.2f} × {size[2]:.2f} {u}.\nCamera path {path:.2f} {u}.\n"
-                          + ("Real-world scale." if d["metric"] else d.get("scale_note") or "Scale is arbitrary."))
+                          + ("Real-world scale." if d["metric"] else d.get("scale_note") or "Scale is arbitrary.")
+                          + ("" if d.get("floor", True) else "\nThe ground is a guess. Pick three points on it and press Set as ground."))
         t = f"{n} picked."
         if n == 2:
             a, b = self.cloud._xyz[self.cloud.picks]
@@ -528,7 +529,7 @@ class ScenePanel(Panel):
 
     def _ground(self):
         c = self.cloud
-        self._apply(lambda: set_ground(self.st.alignment, c._xyz[c.picks], c._cams[len(c._cams) // 2, :3, 3]))
+        self._apply(lambda: set_ground(self.st.alignment, c._xyz[c.picks], c._cams[len(c._cams) // 2, :3, 3]), floor=True)
 
     def _origin(self):
         self._apply(lambda: set_origin(self.st.alignment, self.cloud._xyz[self.cloud.picks[0]]))
@@ -544,7 +545,7 @@ class ScenePanel(Panel):
         from studio.reconstruction.alignment import auto_align
         s = self.st.solve
         m, i = auto_align(s.r, s.centers, s.xyz, s.conf, s.meta["kind"])
-        self.st.set_alignment(m, metric=False, note=i["note"])
+        self.st.set_alignment(m, metric=False, note=i["note"], floor=i["ground"])
 
 
 # ------------------------------------------------------------------ masking

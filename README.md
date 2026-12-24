@@ -29,7 +29,7 @@ To run from source instead, see [Installation](docs/installation.md).
 
 ## Blender add-on
 
-In the studio, open **Export** and press **Install add-on in Blender**. Or download `vfx_tracking_studio-0.1.0.zip` from the release and use
+In the studio, open **Export** and press **Install add-on in Blender**. Or download `vfx_tracking_studio-0.2.0.zip` from the release and use
 Edit, Preferences, Add-ons, **Install from Disk**. It needs Blender 4.2 or later.
 
 ## Tutorial

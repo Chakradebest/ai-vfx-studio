@@ -13,6 +13,7 @@ from bpy.props import (
     PointerProperty,
     StringProperty,
 )
+from bpy_extras import view3d_utils
 from bpy_extras.io_utils import ImportHelper
 
 from . import compositor, exchange, importer
@@ -46,6 +47,7 @@ class VFXTS_State(bpy.types.PropertyGroup):
     match_colors: BoolProperty(name="Keep footage colors", default=True,
                                description="Sets the view transform to Standard so the footage looks as it was filmed")
     summary: StringProperty()
+    floor: BoolProperty(default=True)
     verified: StringProperty()
 
 
@@ -81,6 +83,7 @@ def run_import(scene, man, root, what):
         compositor.build(scene, man, root)
         done.append("compositing")
     scene.vfxts.summary = man["project"]["name"]
+    scene.vfxts.floor = importer.has_floor(man)
     return done
 
 
@@ -189,6 +192,82 @@ class VFXTS_OT_holdout(bpy.types.Operator):
         return {"FINISHED"}
 
 
+def _own(ob):
+    return ob is not None and importer.TAG not in ob and ob.type not in {"CAMERA", "LIGHT"}
+
+
+class VFXTS_OT_place(bpy.types.Operator):
+    """Click a spot in the footage. The selected object is set down on the real surface there, so it stays locked to it"""
+    bl_idname = "vfxts.place"
+    bl_label = "Place on footage"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path) and _own(context.active_object)
+
+    def invoke(self, context, event):
+        if context.area is None or context.area.type != "VIEW_3D":
+            self.report({"ERROR"}, "Use this in the 3D view")
+            return {"CANCELLED"}
+        r3d = context.space_data.region_3d
+        if r3d.view_perspective != "CAMERA":  # the footage is only visible through the solved camera
+            r3d.view_perspective = "CAMERA"
+        self.region = next(r for r in context.area.regions if r.type == "WINDOW")
+        context.window.cursor_modal_set("CROSSHAIR")
+        context.workspace.status_text_set("Click on a surface where the object should stand, not on its edge    Esc: cancel")
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "RIGHTMOUSE"}:
+            return self._end(context, {"CANCELLED"})
+        if event.type != "LEFTMOUSE" or event.value != "PRESS":
+            return {"PASS_THROUGH"} if event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE"} else {"RUNNING_MODAL"}
+        xy = (event.mouse_x - self.region.x, event.mouse_y - self.region.y)
+        r3d = context.space_data.region_3d
+        origin = view3d_utils.region_2d_to_origin_3d(self.region, r3d, xy)
+        direction = view3d_utils.region_2d_to_vector_3d(self.region, r3d, xy)
+        try:
+            kind = importer.place(context, context.active_object, origin, direction)
+        except exchange.ManifestError as e:
+            self.report({"ERROR"}, "; ".join(e.problems))
+            return self._end(context, {"CANCELLED"})
+        if kind is None:
+            self.report({"WARNING"}, "There are no tracked points here. Click nearer to some dots")
+            return {"RUNNING_MODAL"}
+        text = {"floor": "Standing on the floor", "surface": "Standing on the surface", "point": "Placed at the distance of the nearest tracked point"}[kind]
+        if context.active_object.animation_data and context.active_object.animation_data.action:
+            text += ". It has an animation of its own, which can still move it"
+        self.report({"INFO"}, text)
+        return self._end(context, {"FINISHED"})
+
+    def _end(self, context, result):
+        context.window.cursor_modal_restore()
+        context.workspace.status_text_set(None)
+        return result
+
+
+class VFXTS_OT_shadows(bpy.types.Operator):
+    """Add an invisible floor under the selected object that shows only its shadow on the footage. Uses the Cycles renderer"""
+    bl_idname = "vfxts.shadow_floor"
+    bl_label = "Add shadow on the ground"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path) and _own(context.active_object)
+
+    def execute(self, context):
+        man, _ = _load(self, context)
+        if man is None:
+            return {"CANCELLED"}
+        importer.shadow_floor(context, man, context.active_object)
+        context.scene.render.engine = "CYCLES"
+        self.report({"INFO"}, "Shadows fall on the ground in the Cycles render. Turn your light to match the footage")
+        return {"FINISHED"}
+
+
 class VFXTS_UL_layers(bpy.types.UIList):
     def draw_item(self, context, layout, data, item, icon, active_data, active_prop, index=0, flt_flag=0):
         row = layout.row(align=True)
@@ -229,6 +308,29 @@ class VFXTS_PT_parts(bpy.types.Panel):
                                  ("FOOTAGE", "Footage", "SEQUENCE"), ("MASKS", "Masks", "MOD_MASK"),
                                  ("DEPTH", "Depth maps", "TEXTURE"), ("OCCLUDERS", "Occluders", "MESH_PLANE")):
             g.operator("vfxts.import_part", text=text, icon=icon).part = part
+
+
+class VFXTS_PT_place(bpy.types.Panel):
+    bl_label = "Place objects"
+    bl_parent_id = "VFXTS_PT_main"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path)
+
+    def draw(self, context):
+        col = self.layout.column()
+        if not _own(context.active_object):
+            col.label(text="Add or select an object first", icon="INFO")
+        big = col.column()
+        big.scale_y = 1.4
+        big.operator("vfxts.place", icon="SNAP_FACE")
+        col.operator("vfxts.shadow_floor", icon="LIGHT_SUN")
+        if not context.scene.vfxts.floor:
+            col.label(text="No floor was found in this shot.", icon="ERROR")
+            col.label(text="Always use Place on footage here.")
 
 
 class VFXTS_PT_occlusion(bpy.types.Panel):
@@ -310,8 +412,8 @@ def _diagnostics(path):
     return _diag_cache[key]
 
 
-CLASSES = (VFXTS_Layer, VFXTS_State, VFXTS_OT_import_project, VFXTS_OT_import_part, VFXTS_OT_verify, VFXTS_OT_holdout,
-           VFXTS_UL_layers, VFXTS_PT_main, VFXTS_PT_parts, VFXTS_PT_occlusion, VFXTS_PT_diagnostics)
+CLASSES = (VFXTS_Layer, VFXTS_State, VFXTS_OT_import_project, VFXTS_OT_import_part, VFXTS_OT_verify, VFXTS_OT_holdout, VFXTS_OT_place, VFXTS_OT_shadows,
+           VFXTS_UL_layers, VFXTS_PT_main, VFXTS_PT_place, VFXTS_PT_parts, VFXTS_PT_occlusion, VFXTS_PT_diagnostics)
 
 
 def register():

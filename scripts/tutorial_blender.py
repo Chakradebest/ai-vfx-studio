@@ -1,13 +1,12 @@
 """Runs inside a Blender window for scripts/make_tutorial.py: takes a picture of every step, then renders the shot."""
 
 import json
-import math
 import os
 import sys
 import traceback
 
 import bpy
-from mathutils import Vector
+from bpy_extras import view3d_utils
 
 addon_dir, scene_dir, out = sys.argv[sys.argv.index("--") + 1:]
 sys.path.insert(0, addon_dir)
@@ -72,48 +71,74 @@ def camera():
     s = area.spaces.active
     s.region_3d.view_perspective = "CAMERA"
     s.shading.type = "MATERIAL"
-    s.show_region_ui = False
+    bpy.context.scene.frame_set(bpy.context.scene.frame_end)  # from here the floor behind the pillar can be seen
     win, area, region, _ = view()
     with bpy.context.temp_override(window=win, area=area, region=region):
         bpy.ops.view3d.view_center_camera()
 
 
-def thing():
-    man, _ = exchange.load(scene_dir)
+def material(name, color):
+    m = bpy.data.materials.new(name)
+    m.use_nodes = True
+    b = m.node_tree.nodes["Principled BSDF"]
+    b.inputs["Base Color"].default_value = (*color, 1)
+    b.inputs["Roughness"].default_value = 0.35
+    return m
+
+
+def spot(x, y):
+    """A place in the picture, 0 to 1 from the top left, as a ray into the scene and as a point in the window."""
+    win, area, region, _ = view()
     sc = bpy.context.scene
-    wall = importer.find(bpy.data.objects, man, "occluder:" + man["masks"][0]["id"])
-    corners = [wall.matrix_world @ v.co for v in wall.data.vertices]
-    cam = sc.camera.matrix_world.copy()
-    back = cam.inverted()
-    left, right = min(corners, key=lambda p: (back @ p).x), max(corners, key=lambda p: (back @ p).x)
-    side = right - left
-    side.z = 0
-    away = sum(corners, Vector()) / len(corners) - cam.translation
-    away.z = 0
-    size = side.length * 0.24
-    bpy.ops.mesh.primitive_monkey_add(size=size * 2)
+    cam = sc.camera
+    c = [cam.matrix_world @ v for v in cam.data.view_frame(scene=sc)]
+    at = c[3] + (c[0] - c[3]) * x + (c[2] - c[3]) * y
+    p = view3d_utils.location_3d_to_region_2d(region, area.spaces.active.region_3d, at)
+    eye = cam.matrix_world.translation.copy()
+    return eye, at - eye, [region.x + p.x, win.height - (region.y + p.y)]
+
+
+def add():
+    bpy.ops.mesh.primitive_monkey_add(size=1)
     ob = bpy.context.object
     bpy.ops.object.shade_smooth()
     ob.modifiers.new("Subdivision", "SUBSURF").render_levels = 2
-    mid = (left + right) / 2
-    mid.z = min(c.z for c in corners) + size * 1.5
-    for f, k in ((sc.frame_start, -1.05), (sc.frame_end, 1.0)):
-        ob.location = mid + side * k + away.normalized() * side.length * 0.5
-        ob.keyframe_insert("location", frame=f)
-    ob.rotation_euler = (0, 0, (-away).to_track_quat("-Y", "Z").to_euler().z)
-    m = bpy.data.materials.new("Orange")
-    m.use_nodes = True
-    b = m.node_tree.nodes["Principled BSDF"]
-    b.inputs["Base Color"].default_value = (1.0, 0.25, 0.04, 1)
-    b.inputs["Roughness"].default_value = 0.35
-    ob.data.materials.append(m)
+    ob.data.materials.append(material("Orange", (0.8, 0.15, 0.02)))
+    ob.scale = (0.85, 0.85, 0.85)
+    eye, way, _ = spot(0.55, 0.2)
+    ob.location = eye + way.normalized() * 3.5
+    win, _, _, ui = view()
+    places["place"] = [ui.x + ui.width * 0.45, win.height - (ui.y + ui.height - 159)]
+    places["shadow"] = [ui.x + ui.width * 0.45, win.height - (ui.y + ui.height - 186)]
+
+
+def put():
+    """What a click with Place on footage does. Nothing here is animated."""
+    eye, way, places["spot"] = spot(0.15, 0.615)
+    ob = bpy.context.object
+    print("PLACED", importer.place(bpy.context, ob, eye, way), [round(v, 3) for v in ob.location])
+    importer.shadow_floor(bpy.context, exchange.load(scene_dir)[0], ob)
+
+
+def finish():
+    sc = bpy.context.scene
+    head = bpy.context.object
+    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.17, segments=48, ring_count=24)
+    ball = bpy.context.object
+    bpy.ops.object.shade_smooth()
+    ball.data.materials.append(material("Blue", (0.02, 0.16, 0.8)))
+    sc.frame_set((sc.frame_start + sc.frame_end) // 2)
+    eye, way, _ = spot(0.36, 0.80)
+    print("PLACED", importer.place(bpy.context, ball, eye, way), [round(v, 3) for v in ball.location])
+    importer.shadow_floor(bpy.context, exchange.load(scene_dir)[0], ball)
+    assert head.animation_data is None and ball.animation_data is None
     sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
-    sun.data.energy, sun.rotation_euler = 3.5, (0.7, 0.3, 0.4)
+    sun.data.energy, sun.data.angle, sun.data.color, sun.rotation_euler = 4.2, 0.02, (1, 0.93, 0.82), (0.75, 0.12, 0.65)
     sc.collection.objects.link(sun)
     sc.world = sc.world or bpy.data.worlds.new("World")
     sc.world.use_nodes = True
-    sc.world.node_tree.nodes["Background"].inputs[0].default_value = (0.6, 0.65, 0.7, 1)
-    sc.frame_set(sc.frame_start + 22)
+    n = sc.world.node_tree.nodes["Background"]
+    n.inputs[0].default_value, n.inputs[1].default_value = (0.5, 0.66, 0.9, 1), 0.75
 
 
 def save():
@@ -122,7 +147,8 @@ def save():
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "shot.blend"))
 
 
-STEPS = [empty, first, panel, lambda: None, second, load, lambda: picture("3_imported"), camera, lambda: picture("4_camera"), thing, lambda: picture("5_object"), save]
+STEPS = [empty, first, panel, lambda: None, second, load, lambda: picture("3_imported"), camera, lambda: picture("4_camera"), add, lambda: None,
+         lambda: picture("5_added"), put, lambda: None, lambda: picture("6_placed"), finish, save]
 
 
 def run():
@@ -136,6 +162,4 @@ def run():
     bpy.ops.wm.quit_blender()
     return None
 
-
-assert math.pi
 bpy.app.timers.register(run, first_interval=2.5)

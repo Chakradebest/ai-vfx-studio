@@ -66,6 +66,23 @@ The export wrote a straightened 4K copy of the footage in 113 seconds.
 
 The same dolly without a mask is rated *poor* with a warning. A blank clip fails with advice. A cut is found at the exact frame.
 
+## Do still objects stay put?
+
+This is what counts in the end, and until 0.1.3 it was not tested directly. Still markers are placed on real surfaces by clicking, the shot is rendered with
+the add-on's compositing, and the markers are found again in the finished pictures.
+
+| Footage | Result |
+|---|---|
+| Generated, plain and distorted lens, floor, walls and crate (`tests/blender`, Blender 5.0 and 4.2) | median 0.1 px, largest 0.3 px of 960 |
+| Rendered courtyard, whole floor, 144 frames (`examples/plaza`) | median 0.05 px, largest 0.26 px of 1280 |
+| Generated walk, orbit and dolly shots where the floor is in view | median 0.02 to 0.07 px, largest 0.6 px of 960 |
+| 4K drone flight, spots on streets, lawns and buildings, up to 240 frames later | median 2 to 3 px of 3840. About a fifth differ by over 10 px, mostly on edges of roofs, fences and roads, where no single distance exists |
+
+The test found two faults. The floor was slightly tilted or too high (up to 1.5 px of slip), and missed when little of it was in view. Floor detection was
+rewritten. And in a shot with only 6 tracked points on the floor, the studio silently guessed a floor 28 cm too high, on which objects slid by up to 42 px.
+There is still no floor to be found in that shot, but the studio and the add-on now say so, and *Place on footage* works without one. In 120 generated scenes
+without any floor in view, a floor was wrongly reported in 2.
+
 ## Blender 5.0.1 and 4.2.16
 
 | Check | Result | Tolerance |

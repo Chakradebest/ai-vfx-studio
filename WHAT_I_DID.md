@@ -5,7 +5,7 @@
 ## What you have now
 
 A working Windows application that turns a video into a 3D scene for Blender, plus the Blender add-on that imports it.
-Start it with **Start VFX Studio.cmd**. The add-on is `dist/vfx_tracking_studio-0.1.0.zip`.
+Start it with **Start VFX Studio.cmd**. The add-on is `dist/vfx_tracking_studio-0.2.0.zip`.
 
 ## What I did, in order
 
@@ -77,3 +77,9 @@ I created a Git repository here, but committed nothing.
    project with it, and removes it again where that applies, on every change.
 2. **Design.** Studied Sorty, AeroFlow and Jack and adapted their themes, glass, motion and sounds, with credit. New icon, five alternatives.
 3. **Drone test.** A 92 second 4K drone flight: tracked and solved in under a minute, and the full circle closes to about 0.05% of the path.
+
+## Fourth round: help, and objects that stay put
+
+1. **Help.** A tab with a video tutorial, the steps, the add-on and common problems.
+2. **Still objects.** The first tutorial showed an object that was animated on purpose and looked badly tracked. Testing objects that do not move found a
+   real fault in the floor detection. It was rewritten, and the add-on got *Place on footage* and shadows. The new tutorial's objects never move.

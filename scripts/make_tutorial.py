@@ -195,7 +195,7 @@ def record_app() -> None:
     film.ripple = 0
     film.sound("press")
     hold(0.9)
-    w.create(ROOT / "examples/courtyard/courtyard.mp4", WORK)  # what the two file dialogs would do
+    w.create(ROOT / "examples/plaza/plaza.mp4", WORK)  # what the two file dialogs would do
     while st.busy or w.viewer.img is None:
         grab()
     film.say("1. Start a project", "Your video opens in Media. The original file is never changed.")
@@ -214,7 +214,7 @@ def record_app() -> None:
     hold(3.4)
     film.say("2. Track the camera", "Play the clip with the space bar. The points should stick to the scene.")
     click(w.b_play, after=0)
-    for f in range(st.frame, 88, 1):
+    for f in range(st.frame, 136, 1):
         st.set_frame(f)
         while w.viewer.shown != f:
             app.processEvents()
@@ -232,25 +232,25 @@ def record_app() -> None:
         grab()
 
     film.chapter("Mask what is in front")
-    film.say("4. Mask what stands in front", "Your 3D object should pass behind this wall. So the wall needs a mask.")
-    st.set_frame(45)
+    film.say("4. Mask what stands in front", "Our 3D object will stand behind this brick pillar. So the pillar needs a mask.")
+    st.set_frame(72)
     click(w.rail["masking"], sound="flow", after=1.6)
-    film.say("4. Mask what stands in front", "Click the wall. The AI outlines it. Right-click removes a part that does not belong.")
+    film.say("4. Mask what stands in front", "Click the pillar. The AI outlines it. Right-click removes a part that does not belong.")
     r = w.viewer._rect()
-    click(w.viewer, (r.x() + r.width() * 0.66) / w.viewer.width(), (r.y() + r.height() * 0.62) / w.viewer.height(), sound="select", after=1.2)
+    click(w.viewer, (r.x() + r.width() * 0.52) / w.viewer.width(), (r.y() + r.height() * 0.45) / w.viewer.height(), sound="select", after=1.2)
     wait(20)
     hold(2.2)
     m = w.panels["masking"]
-    film.say("4. Mask what stands in front", "The wall is selected. Press Use this mask.")
+    film.say("4. Mask what stands in front", "The pillar is selected. Press Use this mask.")
     hold(1.0)
     from PySide6.QtWidgets import QPushButton
     use = next(x for x in m.findChildren(QPushButton) if x.text().strip() == "Use this mask")
     click(use)
-    film.say("4. Mask what stands in front", "Then press Propagate through the clip. The mask follows the wall in every frame. Sped up.")
+    film.say("4. Mask what stands in front", "Then press Propagate through the clip. The mask follows the pillar in every frame. Sped up.")
     click(m.prop, after=0)
     wait(26)
     film.say("4. Mask what stands in front", "Where a mask is wrong, fix that frame with the brush and propagate again.")
-    for f in range(6, 92, 1):
+    for f in range(6, 138, 1):
         st.set_frame(f)
         while w.viewer.shown != f:
             app.processEvents()
@@ -330,30 +330,45 @@ def join() -> None:
     film.say("7. Import in Blender", "Camera, footage, points and mask are there, already lined up.")
     film.sound("done")
     hold(c, 3.4)
-    film.chapter("Add your 3D object")
+    film.chapter("Place your 3D object")
     d = still("4_camera")
-    film.say("8. Add your 3D object", "Press Numpad 0 to look through the solved camera. The dots are real points from the video.")
+    film.say("8. Place your 3D object", "Press Numpad 0 to look through the solved camera. The dots are real points from the video.")
     film.sound("select", 6)
-    hold(d, 3.6)
-    e = still("5_object")
-    film.say("8. Add your 3D object", "Shift+A adds an object. G moves it, R turns it, S resizes it. This one starts beside the wall and goes behind it.")
+    hold(d, 3.2)
+    e = still("5_added")
+    film.say("8. Place your 3D object", "Add an object with Shift+A. It appears somewhere in the scene, not yet where it belongs.")
     film.sound("select", 7)
-    hold(e, 4.2)
+    hold(e, 3.2)
+    film.say("8. Place your 3D object", "Press Place on footage, then click the spot where it should stand.")
+    glide(e, where["place"])
+    press()
+    hold(e, 0.7)
+    glide(e, where["spot"])
+    press()
+    f1 = still("6_placed")
+    film.say("8. Place your 3D object", "It now stands on the real floor there, at the right distance. That is what keeps it locked.")
+    film.sound("done")
+    hold(f1, 3.6)
+    film.say("8. Place your 3D object", "Add shadow on the ground makes it belong to the scene. Turn your light until the shadows match.")
+    glide(f1, where["shadow"])
+    press()
+    hold(f1, 2.6)
     film.chapter("The result")
-    film.say("9. Render", "F12 renders one frame, Ctrl+F12 the whole shot. The wall now hides the object at the right moment.")
     film.show_pointer = False
     frames = sorted((shots / "render").glob("*.png"))
-    from itertools import chain
-    for f in chain(frames, frames[::-1][1:], frames):
-        img = QImage(str(f)).scaled(W, H, Qt.KeepAspectRatio, Qt.SmoothTransformation)
-        full = QImage(W, H, QImage.Format_RGB888)
-        full.fill(QColor("#0B1016"))
-        p = QPainter(full)
-        p.drawImage((W - img.width()) // 2, (H - img.height()) // 2, img)
-        p.end()
-        film.frame(full)
-        if f is not frames[-1]:
-            film.frame(full)  # 24 pictures a second would be ideal; every second one twice comes close at 30
+
+    def play(files: list) -> None:
+        shown = 0.0
+        for k, f in enumerate(files):
+            img = QImage(str(f)).scaled(W, H, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+            while shown < (k + 1) / 24:  # the clip has 24 pictures a second
+                film.frame(img)
+                shown += 1 / FPS
+
+    film.say("9. Render", "F12 renders one frame, Ctrl+F12 the whole shot. Neither object moves here. Only the camera does.")
+    play(frames)
+    film.say("9. Render", "Watch the feet on the floor tiles, and the pillar hiding the orange head at the right moment.")
+    play(frames)
     film.say("Now try your own video", "Film while moving sideways, not only turning on the spot. This tutorial stays in Help.")
     pic = card("Your turn", ["Press New project from footage on Home"])
     film.sound("open")

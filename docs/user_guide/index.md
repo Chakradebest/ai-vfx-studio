@@ -62,7 +62,13 @@ The export folder contains everything; see [the format](../architecture/exchange
 footage is written, because Blender cameras have no distortion. ST maps for adding it back are in `lens/`.
 
 In Blender, **Import project** builds the camera, footage, points and compositing. After exporting again, press **Update imported assets**:
-your own objects stay as they are. Under **Occlusion**:
+your own objects stay as they are.
+
+**Placing objects so they stay locked.** An object slides when it is at the wrong distance, even if the camera is solved perfectly. Select it, press
+**Place on footage** and click the surface where it should stand: floor, roof, wall or table. The add-on finds the real surface from the tracked points
+around the click. Click on the surface, not on its edge. **Add shadow on the ground** shows the object's shadow on the footage in Cycles.
+
+Under **Occlusion**:
 
 | Method | Best for | Limits |
 |---|---|---|

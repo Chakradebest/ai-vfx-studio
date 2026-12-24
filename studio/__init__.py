@@ -1,6 +1,6 @@
 import sys as _sys
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
 
 
 def _share_openmp() -> None:
