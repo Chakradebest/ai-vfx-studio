@@ -61,7 +61,7 @@ def main() -> None:
 
     job("import_media", {"path": str(ROOT / "examples/courtyard/courtyard.mp4")})
     r = job("solve", {})["solve"]
-    sys.stdout.write(json.dumps({k: r.get(k) for k in ("kind", "rating", "rms", "solved")}) + "\n")
+    sys.stdout.write(json.dumps({"kind": r["kind"], **{k: r["metrics"][k] for k in ("quality", "rms_px", "solved_ratio")}}) + "\n")
     if r["kind"] != "free":
         fail(f"unexpected solve: {r}")
     x = p.new_layer("wall")

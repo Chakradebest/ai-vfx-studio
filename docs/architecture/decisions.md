@@ -20,4 +20,12 @@ Made 2026-12-23 on the machine described in `docs/environment.md`.
    and ST maps are written for putting the distortion back.
 9. **Separate worker process.** Native crashes and GPU memory cannot take the window down, and cancel always works.
 10. **SHA-256 of three 1 MiB pieces plus the size** identifies footage. Hashing a 60 GB file would take longer than tracking it.
-11. **Analytics:** none. PostHog was optional and nothing in the application needs it.
+11. **Drift correction by first appearance.** On real footage, frame-to-frame flow drifted by about a pixel over 80 frames. Every point is aligned
+   again with its patch from its first frame, with an affine warp. Points that changed too much get a new id instead of a wrong position.
+12. **Rolling shutter from the tracks.** Points are shifted along their own tracks to the time of the middle row. The readout time with the lowest
+   solve error wins, and only a clear gain is accepted. This needs no motion model. The footage keeps its skew, so by default each frame's camera is
+   finally fitted to the picture as filmed. That lowers the visible slip (median 1.4 to 0.9 px on the desk shot) and costs some accuracy of the path.
+13. **Lens center only when proven.** It is refined when it moves by more than four standard deviations; on weak footage it would absorb noise.
+14. **GPL-3.0-or-later.** The add-on must be GPL, and the builds contain GPL parts of FFmpeg. One license for everything is simplest.
+15. **NVIDIA libraries are a separate download.** They are proprietary and over 2 GB, so the builds contain the CPU version of PyTorch.
+16. **Analytics:** none. PostHog was optional and nothing in the application needs it.

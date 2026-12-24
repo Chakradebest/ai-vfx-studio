@@ -1,5 +1,7 @@
 # AI Motion Tracking & Blender VFX Studio
 
+[![Test and build](https://github.com/Chakradebest/ai-vfx-studio/actions/workflows/build.yml/badge.svg)](https://github.com/Chakradebest/ai-vfx-studio/actions/workflows/build.yml)
+
 Turns a video into a 3D scene for Blender: solved camera, lens, point cloud, object masks and depth. Real objects in the
 footage can then cover your 3D objects at the right moments. Everything runs on your own computer. Free and open source.
 
@@ -17,7 +19,7 @@ Get the file for your system from the [latest release](https://github.com/Chakra
 
 The builds are not signed, so the first start shows a warning. **Windows:** More info, Run anyway. **macOS:** System Settings, Privacy &
 Security, Open Anyway. Then open **Diagnostics** and download *SAM 2.1 Small* and *Depth Anything V2 Small* (284 MB together) for AI masks
-and depth. With an NVIDIA GPU, also download *NVIDIA GPU support for AI* there.
+and depth. On Windows with an NVIDIA GPU, also download *NVIDIA GPU support for AI* there. On Linux with an NVIDIA GPU, run from source instead.
 
 To run from source instead, see [Installation](docs/installation.md).
 
@@ -36,6 +38,15 @@ Edit, Preferences, Add-ons, **Install from Disk**. It needs Blender 4.2 or later
 6. Add your 3D objects and render.
 
 Try it without footage: `examples/courtyard/scene/scene.json` in this repository is a finished export.
+
+## How accurate is it?
+
+On real handheld footage with a measured camera path, the solved path was within 7 to 19 mm (RMS) over 1 to 4 m of movement, without
+any lens information. With the *true camera path* setting it was within 3 to 13 mm. See the [verification report](docs/verification.md) for every shot and for what has not been tested.
+
+![A marker placed in Blender stays on a book in handheld footage](docs/images/real-footage.jpg)
+
+*Footage: TUM RGB-D benchmark, J. Sturm et al., CC BY 4.0.*
 
 ## Documentation
 

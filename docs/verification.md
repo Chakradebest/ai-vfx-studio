@@ -1,9 +1,35 @@
 # Verification report, 2026-12-23
 
-117 automated tests: 56 unit, 12 media, 21 solver, 13 workflow, 7 application, 8 Blender. All pass on
-the machine in [environment.md](environment.md). **All footage is generated.** No real camera footage has been tested.
+Every push is tested on Windows, macOS and Linux by GitHub Actions; the badge in the README shows the current state. GPU tests run on the
+development machine, described in [environment.md](environment.md).
 
-## Camera accuracy against ground truth
+## Real footage
+
+Seven shots of 200 frames from the [TUM RGB-D benchmark](https://cvg.cit.tum.de/data/datasets/rgbd-dataset) (CC BY 4.0): 640 × 480, 30 fps,
+handheld, with a rolling shutter and motion blur. A motion capture system recorded the true camera path. The studio got only the images, with default
+settings. Errors are the RMS distance over all frames after similarity alignment. Repeat with `scripts/evaluate_tum.py`.
+
+| Shot | Frames | Path | True camera path setting: error (largest) | Default setting: error (largest) | Default: image error, RMS | Focal length error |
+|---|---|---|---|---|---|---|
+| Handheld around a desk, fast | 0-199 | 3.0 m | 8.1 mm (24 mm) | 14.9 mm (42 mm) | 1.61 px | 1.9% |
+| Handheld around a desk, fast | 200-399 | 3.5 m | 12.5 mm (29 mm) | 18.8 mm (49 mm) | 1.41 px | 5.7% |
+| Handheld around a desk, fast | 400-612 | 2.8 m | 3.9 mm (15 mm) | 8.1 mm (36 mm) | 1.37 px | 2.7% |
+| Handheld, small movements | 0-199 | 2.2 m | 3.3 mm (13 mm) | 9.5 mm (28 mm) | 1.07 px | 3.2% |
+| Handheld, small movements | 300-499 | 2.2 m | 7.4 mm (14 mm) | 11.4 mm (23 mm) | 1.57 px | 10.0% |
+| Handheld along textured boards | 0-199 | 1.3 m | 3.1 mm (8 mm) | 6.5 mm (14 mm) | 0.59 px | 0.1% |
+| Handheld along textured boards | 400-599 | 1.3 m | 3.8 mm (9 mm) | 9.0 mm (26 mm) | 0.75 px | 0.7% |
+
+All frames were solved. The *default* fits each frame to the picture as it was filmed, so that 3D objects stick to it; *true camera path* is closer to how
+the camera really moved. Before drift, shutter and lens center correction were added, the three desk shots had errors of 32, 27 and 19 mm.
+
+The published focal length belongs to a lens model with more terms than the studio's, so the last column includes that difference. The weakest
+case, 10%, moves almost without turning, which hides the focal length. Enter the focal length when you know it.
+
+![A marker placed in Blender stays on a book in handheld footage](images/real-footage.jpg)
+
+*Frames 60, 110 and 150 of "freiburg1_desk" by J. Sturm et al., CC BY 4.0, with a red cone added in Blender 5.0.*
+
+## Generated footage with exact ground truth
 
 960 × 540 clips of 60 frames unless noted. Position error is the largest over all frames, after similarity alignment.
 
@@ -47,10 +73,11 @@ The same dolly without a mask is rated *poor* with a warning. A blank clip fails
 | 10–11 | Masks generated, corrected, exported | `test_workflow` |
 | 12–14 | Add-on import, matching projections, occlusion | `tests/blender` |
 | 15–16 | Visible errors, safe cancel | `test_app` (also after killing the engine) |
-| 17–19 | Tests, installation, benchmarks | this report, [installation.md](installation.md), [benchmarks](benchmarks/report.md) |
+| 17–19 | Tests, installation, benchmarks | GitHub Actions, this report, [installation.md](installation.md), [benchmarks](benchmarks/report.md) |
 | 20 | No placeholder controls | `test_every_control_is_connected_and_named` |
 
 ## Not verified
 
-Real footage; clips over 9,600 frames; 4K for more than 480 frames; AMD, Intel or no GPU; Linux; Blender versions other than the two above; installation on
-a clean computer. Mask and depth quality was measured on simple shapes; hair, glass, reflections and motion blur were not measured.
+Footage from phones, drones and action cameras; clips over 9,600 frames; 4K for more than 480 frames; AMD and Intel GPUs; Macs other than the virtual ones
+at GitHub; Linux with an NVIDIA GPU; the download of NVIDIA support inside the packaged app (its files were tested, taken from a local copy). Mask and
+depth quality was measured on simple shapes; hair, glass, reflections and motion blur were not measured.

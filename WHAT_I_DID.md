@@ -61,4 +61,12 @@ I created a Git repository here, but committed nothing.
 - **Packaged version:** `dist/VFX Studio/VFX Studio.exe` was built and ran the whole workflow on this computer. It is not signed, is
   about 4 GB, needs FFmpeg installed, and was not tried on another computer.
 - Linux, and computers without an NVIDIA GPU, have not been tested.
-- No correction for rolling shutter, no loop closure on long walks, no dense 3D meshes.
+- No loop closure on long walks, no dense 3D meshes.
+
+## Second round: public release
+
+1. **Real footage.** Tested seven handheld shots with measured camera paths and found two problems that generated clips had hidden: points drifted off
+   their features, and the rolling shutter bent the scene. Both are corrected now, which cut the path error on the desk shots by a third to a half, or by up to four fifths with the "true camera path" setting.
+2. **macOS and Linux.** Removed the parts that needed Windows, bundled FFmpeg, and set up automatic tests and packages for all three systems.
+3. **Blender.** A button installs the add-on. Checked an object placed in real footage.
+4. **Open source** under GPL-3.0-or-later, with builds on the GitHub releases page.

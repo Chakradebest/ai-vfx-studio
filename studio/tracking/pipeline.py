@@ -14,7 +14,7 @@ import numpy as np
 from studio.jobs.context import JobContext
 from studio.media.stream import FrameStream, fit_size
 from studio.storage.files import write_json
-from studio.tracking.anchor import Anchors
+from studio.tracking.anchor import make_anchors
 from studio.tracking.klt import make_tracker
 
 ALGO = 4  # raise when results change, so old caches are not reused
@@ -85,7 +85,8 @@ def run_tracking(info: dict, pts: np.ndarray, first: int, last: int, s: TrackSet
     min_dist = max(6.0, 0.55 * np.sqrt(w * h / s.max_points))
     clahe = cv2.createCLAHE(3.0, (8, 8)) if s.enhance else None
 
-    anchors = Anchors(radius=9) if s.anchor else None
+    anchors = make_anchors(tracker.name) if s.anchor else None
+    every = 2 if info["fps"] / step >= 48 else 1  # little can drift between frames this close together
     ids = np.zeros(0, np.int32)
     p = np.zeros((0, 2), np.float32)
     next_id, chunk, done = 0, 0, 0
@@ -156,9 +157,10 @@ def run_tracking(info: dict, pts: np.ndarray, first: int, last: int, s: TrackSet
                     p, ids = q[ok], ids[ok]
                     if anchors:
                         anchors.keep(ok)
-                        p, fresh = anchors.correct(gray, p)
-                        ids[fresh] = np.arange(next_id, next_id + fresh.sum(), dtype=np.int32)
-                        next_id += int(fresh.sum())
+                        if n_done % every == 0:
+                            p, fresh = anchors.correct(gray, p)
+                            ids[fresh] = np.arange(next_id, next_id + fresh.sum(), dtype=np.int32)
+                            next_id += int(fresh.sum())
                 hist_prev = hist
                 t2 = time.perf_counter()
                 t_track += t2 - t1

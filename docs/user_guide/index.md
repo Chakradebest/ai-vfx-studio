@@ -24,6 +24,8 @@ footage; the studio checks them and solves the difficult ones properly.
 - **Add a point** (A) on something you want followed. **Select** (S) and press Delete to leave points out. Then solve again; the tracks
   are reused, so this takes seconds.
 - **Camera:** enter the focal length and sensor width if you know them. *Roughly known* still refines the value, *Known exactly* keeps it.
+- **Rolling shutter:** phones and most cameras read the picture row by row, which bends fast movement. The studio measures this and corrects it.
+  *Fit the picture* (default) keeps 3D objects on the footage. *True camera path* is smoother and more exact in space, for example for measuring.
 - **Lens profile:** *Save lens from this solve* keeps the focal length and distortion for other shots with the same lens and zoom setting.
 - Every solve is kept. Double-click one under **Solves** to return to it.
 

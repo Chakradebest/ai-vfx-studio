@@ -1,4 +1,4 @@
-"""Optional NVIDIA build of PyTorch for the packaged app.
+"""Optional NVIDIA build of PyTorch for the packaged Windows app.
 
 The packaged app contains the CPU build. The NVIDIA build adds gigabytes of NVIDIA libraries under NVIDIA's own license,
 so it is not part of the release. It is downloaded from pytorch.org and pypi.org when the user asks, checked against the
@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import shutil
 import sys
 import urllib.request
@@ -19,6 +20,7 @@ from pathlib import Path
 from studio.core.errors import Cancelled, StudioError
 from studio.storage.files import app_home
 
+_dll_dirs: list = []
 LIST = Path(__file__).with_name("gpu_runtime.json")
 
 
@@ -34,7 +36,7 @@ def folder() -> Path:
 
 def is_offered() -> bool:
     from studio.gpu.monitor import hardware
-    return bool(getattr(sys, "frozen", False) and wheels() and hardware()["gpu"] and sys.platform != "darwin")
+    return bool(getattr(sys, "frozen", False) and wheels() and hardware()["gpu"] and sys.platform == "win32")
 
 
 def is_ready() -> bool:
@@ -45,6 +47,10 @@ def activate() -> None:
     """Put the downloaded build before the bundled one. Must run before anything imports torch."""
     if getattr(sys, "frozen", False) and is_ready():
         sys.path.insert(0, str(folder()))
+        if sys.platform == "win32":  # PyTorch looks for these beside python.exe, which a packaged app does not have
+            dirs = sorted({str(f.parent) for f in (folder() / "nvidia").rglob("*.dll")})
+            _dll_dirs.extend(os.add_dll_directory(d) for d in dirs)
+            os.environ["PATH"] = os.pathsep.join([*dirs, os.environ.get("PATH", "")])
 
 
 def download(progress: Callable[[float, str], None] = lambda f, m: None, cancelled: Callable[[], bool] = lambda: False) -> Path:

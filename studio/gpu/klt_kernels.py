@@ -12,6 +12,7 @@ import numpy as np
 import warp as wp
 
 from studio.core.errors import StudioError
+from studio.tracking.anchor import Anchors
 
 wp.config.quiet = True
 wp.init()
@@ -237,3 +238,113 @@ class GpuKlt:
         n = min(int(self.count.numpy()[0]), self.MAX_PEAKS)
         r = self.peaks[:n].numpy() if n else np.zeros((0, 3), np.float32)
         return r[np.lexsort((r[:, 0], r[:, 1]))]  # atomic order varies between runs; results must not
+
+
+@wp.func
+def _bilinear(img: wp.array2d(dtype=wp.uint8), x: wp.float32, y: wp.float32) -> wp.float32:
+    h, w = img.shape[0], img.shape[1]
+    x = wp.clamp(x, 0.0, wp.float32(w - 1))
+    y = wp.clamp(y, 0.0, wp.float32(h - 1))
+    x0, y0 = wp.int32(x), wp.int32(y)
+    x1, y1 = wp.min(x0 + 1, w - 1), wp.min(y0 + 1, h - 1)
+    fx, fy = x - wp.float32(x0), y - wp.float32(y0)
+    top = wp.float32(img[y0, x0]) * (1.0 - fx) + wp.float32(img[y0, x1]) * fx
+    low = wp.float32(img[y1, x0]) * (1.0 - fx) + wp.float32(img[y1, x1]) * fx
+    return top * (1.0 - fy) + low * fy
+
+
+@wp.func
+def _patch(img: wp.array2d(dtype=wp.uint8), uvw: wp.array(dtype=wp.vec3), q: wp.vec2, a: wp.mat22, s: wp.array2d(dtype=wp.float32), i: wp.int32) -> wp.vec2:
+    """Sample one warped patch into row i of s. Returns its weighted mean and deviation."""
+    n = uvw.shape[0]
+    mean = wp.float32(0.0)
+    sq = wp.float32(0.0)
+    for k in range(n):
+        g = uvw[k]
+        o = q + a * wp.vec2(g[0], g[1])
+        v = _bilinear(img, o[0], o[1])
+        s[i, k] = v
+        mean += g[2] * v
+        sq += g[2] * v * v
+    return wp.vec2(mean, wp.max(wp.sqrt(wp.max(sq - mean * mean, 0.0)), 1.0))
+
+
+@wp.kernel(enable_backward=False)
+def _align_patches(img: wp.array2d(dtype=wp.uint8), uvw: wp.array(dtype=wp.vec3), slot: wp.array(dtype=wp.int32), t: wp.array2d(dtype=wp.float32),
+                   sd: wp.array3d(dtype=wp.float32), p: wp.array(dtype=wp.vec2), a0: wp.array(dtype=wp.mat22), radius: wp.float32,
+                   iterations: wp.int32, limit: wp.float32, s: wp.array2d(dtype=wp.float32), q: wp.array(dtype=wp.vec2),
+                   a: wp.array(dtype=wp.mat22), ncc: wp.array(dtype=wp.float32)):
+    """The same steps as Anchors._align in studio/tracking/anchor.py."""
+    i = wp.tid()
+    c = slot[i]
+    n = uvw.shape[0]
+    x = p[i]
+    m = a0[i]
+    for _ in range(iterations):
+        st = _patch(img, uvw, x, m, s, i)
+        d0, d1, d2 = wp.float32(0.0), wp.float32(0.0), wp.float32(0.0)
+        d3, d4, d5 = wp.float32(0.0), wp.float32(0.0), wp.float32(0.0)
+        for k in range(n):
+            e = (s[i, k] - st[0]) / st[1] - t[c, k]
+            d0 += sd[c, 0, k] * e
+            d1 += sd[c, 1, k] * e
+            d2 += sd[c, 2, k] * e
+            d3 += sd[c, 3, k] * e
+            d4 += sd[c, 4, k] * e
+            d5 += sd[c, 5, k] * e
+        w = wp.mat22(1.0 + d2 / radius, d3 / radius, d4 / radius, 1.0 + d5 / radius)
+        if wp.determinant(w) <= 0.3:
+            break
+        m = m * wp.inverse(w)
+        step = m * wp.vec2(d0, d1)
+        x = x - step
+        if (wp.abs(step[0]) <= 0.01 and wp.abs(step[1]) <= 0.01) or wp.length(x - p[i]) >= 2.0 * limit:
+            break
+    st = _patch(img, uvw, x, m, s, i)
+    r = wp.float32(0.0)
+    for k in range(n):
+        r += uvw[k][2] * t[c, k] * (s[i, k] - st[0]) / st[1]
+    q[i] = x
+    a[i] = m
+    ncc[i] = r
+
+
+@wp.kernel(enable_backward=False)
+def _store_patches(slot: wp.array(dtype=wp.int32), t: wp.array2d(dtype=wp.float32), sd: wp.array3d(dtype=wp.float32),
+                   all_t: wp.array2d(dtype=wp.float32), all_sd: wp.array3d(dtype=wp.float32)):
+    i = wp.tid()
+    for k in range(t.shape[1]):
+        all_t[slot[i], k] = t[i, k]
+        for j in range(6):
+            all_sd[slot[i], j, k] = sd[i, j, k]
+
+
+class GpuAnchors(Anchors):
+    """Drift correction with the alignment on the GPU. Patches are made on the CPU, which few points need per frame."""
+
+    def __init__(self, device: str = "cuda:0", **kw):
+        super().__init__(**kw)
+        self.dev = device
+        self.uvw = wp.array(np.stack([self.u, self.v, self.w], 1), dtype=wp.vec3, device=device)
+        self.gt = self.gsd = self.scratch = None
+
+    def _grow(self, size: int) -> None:
+        super()._grow(size)
+        self.gt, self.gsd = wp.array(self.t, device=self.dev), wp.array(self.sd, device=self.dev)
+
+    def _store(self, slots: np.ndarray, t: np.ndarray, sd: np.ndarray) -> None:
+        super()._store(slots, t, sd)
+        where = wp.array(slots.astype(np.int32), device=self.dev)
+        wp.launch(_store_patches, len(slots), device=self.dev, inputs=[
+            where, wp.array(t, device=self.dev), wp.array(sd, device=self.dev)], outputs=[self.gt, self.gsd])
+
+    def _solve(self, img: np.ndarray, p: np.ndarray, limit: float):
+        n, d = len(p), self.dev
+        if self.scratch is None or len(self.scratch) < n:
+            self.scratch = wp.zeros((max(n, 1024), len(self.u)), dtype=wp.float32, device=d)
+        q, a, ncc = wp.zeros(n, dtype=wp.vec2, device=d), wp.zeros(n, dtype=wp.mat22, device=d), wp.zeros(n, dtype=wp.float32, device=d)
+        wp.launch(_align_patches, n, device=d, inputs=[
+            wp.array(img, dtype=wp.uint8, device=d), self.uvw, wp.array(self.slot.astype(np.int32), device=d), self.gt, self.gsd,
+            wp.array(p.astype(np.float32), dtype=wp.vec2, device=d), wp.array(self.a, dtype=wp.mat22, device=d),
+            float(self.radius), self.iterations, float(limit)], outputs=[self.scratch, q, a, ncc])
+        return q.numpy(), a.numpy(), ncc.numpy()

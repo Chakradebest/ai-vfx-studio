@@ -1,5 +1,5 @@
 {
- "created": "2026-12-23 19:16",
+ "created": "2026-12-23 23:34",
  "input": {
   "width": 3840,
   "height": 2160,
@@ -51,66 +51,66 @@
  "rows": [
   {
    "name": "Decode 4K HEVC, hardware",
-   "value": 369.68,
+   "value": 388.06,
    "unit": "frames/s",
    "decoder": "cuda"
   },
   {
    "name": "Decode 4K HEVC, CPU",
-   "value": 156.24,
+   "value": 129.07,
    "unit": "frames/s",
    "decoder": "software"
   },
   {
    "name": "Feature detection, cpu",
-   "value": 10.38,
+   "value": 13.08,
    "unit": "ms/frame"
   },
   {
    "name": "Feature matching, cpu",
-   "value": 5.31,
+   "value": 6.9,
    "unit": "ms/frame"
   },
   {
    "name": "Feature detection, hybrid",
-   "value": 2.84,
+   "value": 4.42,
    "unit": "ms/frame"
   },
   {
    "name": "Feature matching, hybrid",
-   "value": 5.33,
+   "value": 6.86,
    "unit": "ms/frame"
   },
   {
    "name": "Tracking",
-   "value": 354.77,
+   "value": 216.51,
    "unit": "source frames/s",
    "step": 4
   },
   {
    "name": "Reconstruction",
-   "value": 3.58,
+   "value": 4.38,
    "unit": "s"
   },
   {
    "name": "Bundle adjustment",
-   "value": 0.97,
+   "value": 1.93,
    "unit": "s"
   },
   {
    "name": "Solving every frame",
-   "value": 2.04,
+   "value": 3.34,
    "unit": "s"
   },
   {
    "name": "Track and solve in total",
-   "value": 13.18,
+   "value": 18.58,
    "unit": "s",
    "frames": 480
   },
   {
    "name": "Focal length error",
-   "value": 0.11,
+   "value": 0.08,
    "unit": "%"
   },
   {
@@ -120,42 +120,42 @@
   },
   {
    "name": "Depth estimation",
-   "value": 44.17,
+   "value": 61.21,
    "unit": "frames/s",
    "peak_vram_mb": 3367
   },
   {
    "name": "Mask propagation, sam2.1-small",
-   "value": 39.85,
+   "value": 36.31,
    "unit": "source frames/s",
    "step": 4
   },
   {
    "name": "Export with masks and depth",
-   "value": 31.6,
+   "value": 29.66,
    "unit": "frames/s"
   },
   {
    "name": "Estimate for 10 min of 4K 240 fps, tracking only",
-   "value": 6.76,
+   "value": 11.08,
    "unit": "min",
    "estimate": true
   },
   {
    "name": "Peak memory of the engine",
-   "value": 2.69,
+   "value": 2.58,
    "unit": "GB"
   },
   {
    "name": "Peak video memory in use",
-   "value": 5.5,
+   "value": 14.0,
    "unit": "GB"
   },
   {
    "name": "Peak GPU load",
-   "value": 92,
+   "value": 100,
    "unit": "%"
   }
  ],
- "file": "docs/benchmarks/results.json"
+ "file": "C:\\Users\\chakr\\Desktop\\3d motion tracked\\docs\\benchmarks\\results.json"
 }

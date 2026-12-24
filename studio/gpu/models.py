@@ -7,7 +7,9 @@ SHA-256 recorded here before it is used. Weights are safetensors, which cannot r
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
+import logging
 import os
 import sys
 import urllib.request
@@ -88,7 +90,9 @@ def ai_runtime() -> dict:
     """Whether PyTorch is present and what it can use."""
     try:
         torch = load_torch()
-    except ImportError:
+    except ImportError as e:
+        if importlib.util.find_spec("torch"):
+            logging.getLogger("studio.worker").error("PyTorch is installed but does not start: %s", e)
         return {"torch": None, "device": None}
     dev = pick_device()
     return {"torch": torch.__version__, "device": dev,

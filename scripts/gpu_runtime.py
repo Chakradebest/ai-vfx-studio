@@ -10,7 +10,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-TAG = {"win32": "win_amd64", "linux": "x86_64"}
+TAG = {"win32": "win_amd64"}  # not offered on Linux: nobody has tested it in the package there
 
 
 def main() -> None:
