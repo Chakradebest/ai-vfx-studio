@@ -47,7 +47,7 @@ case, 10%, moves almost without turning, which hides the focal length. Enter the
 | 240 fps, three of four frames interpolated | 0.01% | 0.02% | 0.05° | 2%, 0.5%, 0.15° |
 | Lens profile measured in one shot, used in another | 0.61% (inherited) | 0.08% | 0.18° | 2%, 0.5%, 0.3° |
 | Tripod pan | 0.09% | – | 0.02° | 1%, –, 0.15° |
-| Long shot solved in parts (160 frames) | 0.22% | 0.16% | 0.05° | 2%, 0.5%, 0.15° |
+| Long shot solved in parts (160 frames) | 0.18% | 0.03% | 0.02° | 2%, 0.5%, 0.15° |
 | 9,600 frames, 483 keyframes (manual run) | 0.13% | 0.39% of one pass | – | – |
 
 The same dolly without a mask is rated *poor* with a warning. A blank clip fails with advice. A cut is found at the exact frame.

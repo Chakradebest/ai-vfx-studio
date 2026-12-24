@@ -582,10 +582,16 @@ def _solve_windows(work: Path, obs, w: int, h: int, f_guess: float, s: SolveSett
     # Alternate between points and cameras over the whole shot, so the seams share the remaining error.
     idx, pi, uv = _collect(kf, lambda j: obs[j], pid, 10**6)
     scale = max(0.7, w / 1920)
-    for _ in range(4):
+    c = -np.einsum("nji,nj->ni", kr, kt)
+    size = max(float(np.linalg.norm(np.ptp(c, axis=0))), 1e-9)
+    for i in range(24):
         ctx.check()
+        ctx.progress((i + 1) / 24, "Joining the parts")
         xyz = refine_points(k, kr, kt, idx, pi, xyz, uv, scale)
         kr, kt, _ = refine_poses(k, kr, kt, idx, xyz[pi], uv, 4, scale)
+        c, before = -np.einsum("nji,nj->ni", kr, kt), c
+        if np.linalg.norm(c - before, axis=1).max() < 3e-5 * size:
+            break
     return (kf, kr, kt, k, np.full(len(kf), k.fx), pid, xyz, err, tlen, tri), unc, obs
 
 
