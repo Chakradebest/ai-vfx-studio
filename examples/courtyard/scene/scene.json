@@ -1,0 +1,202 @@
+{
+ "schema": "vfx-tracking-studio/scene",
+ "schema_version": "1.1",
+ "project": {
+  "id": "76d3a878ff4644429e822e5e77adadf5",
+  "name": "Courtyard"
+ },
+ "generator": {
+  "name": "AI Motion Tracking & Blender VFX Studio",
+  "version": "0.1.0",
+  "exported": 1798065085.0026517
+ },
+ "source": {
+  "fingerprint": {
+   "algorithm": "sha256-3x1MiB",
+   "size": 420364,
+   "value": "416f5d070851262fd5308b8c9a2880b2e632d822e710d443c4006c3fc1006650"
+  },
+  "width": 960,
+  "height": 540,
+  "codec": "h264",
+  "pix_fmt": "yuv420p",
+  "color": {
+   "space": "bt709",
+   "primaries": null,
+   "transfer": null,
+   "range": "tv"
+  },
+  "vfr": false,
+  "time_base": "1/12288",
+  "timecode": null,
+  "rotation": 0,
+  "camera_make": null,
+  "camera_model": null,
+  "lens_model": null,
+  "file_name": "courtyard.mp4",
+  "frame_count": 96,
+  "first_frame": 0,
+  "last_frame": 95
+ },
+ "timing": {
+  "fps_num": 24,
+  "fps_den": 1,
+  "frame_count": 96,
+  "frame_start": 1,
+  "variable_source_rate": false,
+  "frame_map": "data/frame_map.npz"
+ },
+ "camera": {
+  "file": "data/camera.npz",
+  "width": 960,
+  "height": 540,
+  "fx": 823.1913811499414,
+  "fy": 823.1913811499414,
+  "cx": 480.0,
+  "cy": 270.0,
+  "lens_mm": 30.869676793122803,
+  "sensor_width_mm": 36.0,
+  "sensor_fit": "HORIZONTAL",
+  "shift_x": -0.0,
+  "shift_y": 0.0,
+  "pixel_aspect_x": 1.0,
+  "pixel_aspect_y": 1.0,
+  "variable_focal": false,
+  "focal_confidence": "high",
+  "focal_uncertainty": 0.006771872817111584
+ },
+ "distortion": {
+  "model": "brown",
+  "k1": 0.001916014221339675,
+  "k2": 0.0,
+  "p1": 0.0,
+  "p2": 0.0,
+  "removed_from_plate": true,
+  "max_displacement_px": 0.410578137933328,
+  "st_maps": {
+   "undistort": "lens/undistort.exr",
+   "redistort": "lens/redistort.exr"
+  }
+ },
+ "conventions": {
+  "world": "right-handed, Z up",
+  "camera": "Blender camera: x right, y up, looks along -Z",
+  "matrix": "matrix_world is camera-to-world, 4x4, row-major, acts on column vectors",
+  "pixel": "origin at the top-left corner of the image, x right, y down, first pixel center at (0.5, 0.5)",
+  "depth": "distance along the camera viewing axis in scene units, not along the ray",
+  "angle": "radians",
+  "frame": "export frame 1 is the first frame of the exported range unless frame_start says otherwise"
+ },
+ "scene": {
+  "metric": false,
+  "scale_note": "Scale assumes the camera was 1.6 m above the detected floor. Set a known distance for real scale.",
+  "solver_to_scene": [
+   [
+    0.28609444878787316,
+    0.0014742480625454463,
+    2.9484511146043753e-05,
+    0.19897558334034948
+   ],
+   [
+    -6.616345958838266e-05,
+    0.007119659410912925,
+    0.28600963965606563,
+    -9.004589710828569
+   ],
+   [
+    0.001473057732382482,
+    -0.2860058477486885,
+    0.0071199057854994235,
+    1.6309433329275036
+   ],
+   [
+    0.0,
+    0.0,
+    0.0,
+    1.0
+   ]
+  ],
+  "kind": "free",
+  "typical_distance": 8.474210912339041
+ },
+ "points": {
+  "file": "data/points.npz",
+  "ply": "data/points.ply",
+  "count": 992
+ },
+ "plate": {
+  "kind": "movie",
+  "path": "plate/plate.mp4",
+  "frame_offset": 0,
+  "undistorted": true
+ },
+ "masks": [
+  {
+   "id": "1906ae75ca",
+   "name": "Wall",
+   "pattern": "masks/1906ae75ca/{frame:06d}.png",
+   "order": 0,
+   "color": "#E2B04A",
+   "depth_mode": "distance",
+   "model": "sam2.1-small",
+   "distance_file": "data/distance_1906ae75ca.npy",
+   "distance_source": "points",
+   "distance_points": 283
+  }
+ ],
+ "depth": null,
+ "occluders": [
+  {
+   "id": "1906ae75ca",
+   "name": "Wall",
+   "file": "occluders/1906ae75ca.npz",
+   "points": 239,
+   "relative_residual": 0.00042471749947054193,
+   "source_frame": 95
+  }
+ ],
+ "solve": {
+  "id": "c991fbadfb",
+  "metrics": {
+   "median_px": 0.1262,
+   "rms_px": 0.4023,
+   "inlier_ratio": 0.9521,
+   "points": 992,
+   "keyframes": 16,
+   "keyframes_registered": 16,
+   "frames": 96,
+   "solved_ratio": 1.0,
+   "parallax_deg": 5.4,
+   "interpolated": 0,
+   "interpolation_px": null,
+   "quality": "good",
+   "score": 1.0
+  },
+  "warnings": [],
+  "status_codes": {
+   "0": "keyframe",
+   "1": "solved",
+   "2": "interpolated",
+   "3": "unsolved"
+  }
+ },
+ "models": [
+  {
+   "id": "sam2.1-small",
+   "use": "segmentation"
+  }
+ ],
+ "settings": {
+  "tracking": {
+   "preset": "balanced"
+  },
+  "camera": {
+   "mode": "auto",
+   "focal_mm": null,
+   "sensor_width_mm": 36.0,
+   "distortion": "auto",
+   "refine_principal_point": false
+  }
+ },
+ "reference": "data/reference.npz"
+}

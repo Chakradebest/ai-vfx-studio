@@ -1,0 +1,61 @@
+[project]
+name = "ai-vfx-studio"
+version = "0.1.0"
+description = "AI Motion Tracking & Blender VFX Studio: local, GPU-accelerated camera tracking for Blender"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+  "numpy>=2.2",
+  "scipy>=1.15",
+  "opencv-python-headless>=4.12",
+  "pycolmap>=4.0",
+  "av>=16",
+  "pyside6-essentials>=6.9",
+  "psutil>=7",
+  "nvidia-ml-py>=13",
+  "openexr>=3.3",
+]
+
+[project.optional-dependencies]
+gpu = ["warp-lang>=1.7"]
+ai = ["torch>=2.8", "transformers>=5.0", "safetensors"]
+
+[project.scripts]
+vfx-studio = "studio.app.main:main"
+vfx-studio-cli = "studio.cli:main"
+
+[dependency-groups]
+dev = ["pytest>=9", "pytest-xdist>=3.6", "ruff", "pyinstaller>=6.15"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["studio"]
+
+[[tool.uv.index]]
+name = "pytorch-cu132"
+url = "https://download.pytorch.org/whl/cu132"
+explicit = true
+
+[tool.uv.sources]
+torch = { index = "pytorch-cu132" }
+
+[tool.uv]
+environments = ["sys_platform == 'win32'", "sys_platform == 'linux'"]
+
+[tool.ruff]
+line-length = 110
+extend-exclude = ["blender_addon/vfx_tracking_studio/exchange.py"]
+[tool.ruff.lint]
+select = ["E", "F", "W", "B", "I", "UP"]
+ignore = ["E501", "E702", "B905", "UP031", "E731"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+  "blender: needs a Blender install",
+  "gpu: needs a CUDA GPU",
+  "models: needs downloaded AI models",
+]

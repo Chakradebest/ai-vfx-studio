@@ -1,0 +1,64 @@
+# What I did
+
+23 December 2026. A short, exact record of this project so far.
+
+## What you have now
+
+A working Windows application that turns a video into a 3D scene for Blender, plus the Blender add-on that imports it.
+Start it with **Start VFX Studio.cmd**. The add-on is `dist/vfx_tracking_studio-0.1.0.zip`.
+
+## What I did, in order
+
+1. **Checked your computer.** RTX 5080 Laptop 16 GB, 24 cores, 31 GB memory, FFmpeg 9.1, Blender 5.0.1 and 4.2.16. I read
+   the design rules of Sorty and Jack and changed nothing in them.
+2. **Built the video part.** Import, metadata, frame-exact scrubbing, proxies, image sequences, variable frame rate,
+   decoding on the GPU.
+3. **Built the camera solver.** It finds the camera path, focal length, lens distortion and 3D points. It recognizes tripod
+   shots, still cameras, zooms and cuts, and says so when the footage cannot answer a question.
+4. **Built masking and depth.** Click an object and it is followed through the clip (SAM 2.1). Depth comes from Depth
+   Anything V2 and is scaled to the solved scene. A simpler mask engine works without AI.
+5. **Built the export and the Blender add-on.** Camera, footage, points, masks, depth and a finished compositing setup.
+6. **Built the application** with eight workspaces, undo, cancel, resume and saved projects.
+7. **Tested, measured and fixed.** 117 automated tests pass. Then wrote the documentation and an example shot.
+
+## What the tests showed
+
+Tested with generated clips whose true camera is known.
+
+| Check | Result |
+|---|---|
+| Focal length error, normal shots | 0.6% or less, 1.2% with a long lens on a flat wall |
+| Camera position error | 0.3% of the path or less |
+| Blender camera against the solver | within 0.001 pixel, in both Blender versions |
+| Object behind the real wall | under 0.7% of its pixels hidden or shown wrongly |
+| Mask from one click | 96% overlap with the true shape |
+| 4K 240 fps tracking | 355 frames per second |
+| 4K 240 fps, 480 frames, track and solve | 13 seconds |
+| Long clip, 9,600 frames | tracked in 22 seconds, solved in 97 seconds |
+
+## Mistakes I found and fixed on the way
+
+- My first GPU tracker was four times slower than the CPU, so only the parts that are faster there use the GPU.
+- The processing engine could hang on Windows. With the normal start file it would have hung on every solve; my first tests missed that.
+- Long clips did not finish solving. They are now solved in overlapping parts and joined.
+- Filling in masks between frames was slow; it is now three times faster.
+- The last frames of high frame rate clips stayed unsolved.
+- A shot dominated by a moving object was called "good". It is now rated poor, with advice to mask the object.
+
+## What I downloaded and stored
+
+- Python packages, in this folder (`.venv`).
+- SAM 2.1 Small and Depth Anything V2 Small (284 MB), in `%USERPROFILE%\.ai-vfx-studio`, with checksums verified.
+- Benchmark footage, in the same folder under `benchmark`.
+
+I created a Git repository here, but committed nothing.
+
+## Not finished or not proven
+
+- **Not tested on real camera footage.** Every accuracy number above comes from generated clips.
+- **Ten minutes of 4K 240 fps** was not run in full. From the measured speed, tracking would take about 7 minutes; depth and masks
+  about an hour each.
+- **Packaged version:** `dist/VFX Studio/VFX Studio.exe` was built and ran the whole workflow on this computer. It is not signed, is
+  about 4 GB, needs FFmpeg installed, and was not tried on another computer.
+- Linux, and computers without an NVIDIA GPU, have not been tested.
+- No correction for rolling shutter, no loop closure on long walks, no dense 3D meshes.

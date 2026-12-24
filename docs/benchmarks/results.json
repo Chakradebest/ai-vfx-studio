@@ -1,0 +1,161 @@
+{
+ "created": "2026-12-23 19:16",
+ "input": {
+  "width": 3840,
+  "height": 2160,
+  "fps": 240,
+  "frames": 480,
+  "codec": "hevc",
+  "preset": "balanced"
+ },
+ "environment": {
+  "hardware": {
+   "os": "Windows 11 (10.0.26300)",
+   "cpu": "Intel(R) Core(TM) Ultra 9 275HX",
+   "cores": 24,
+   "threads": 24,
+   "ram_gb": 31.4,
+   "gpu": "NVIDIA GeForce RTX 5080 Laptop GPU",
+   "vram_gb": 15.9,
+   "driver": "621.40"
+  },
+  "python": "3.12.13",
+  "packages": {
+   "numpy": "2.5.5",
+   "scipy": "1.18.1",
+   "opencv-python-headless": "5.1.0.95",
+   "pycolmap": "4.2.1",
+   "av": "19.1.0",
+   "pyside6-essentials": "6.12.1",
+   "torch": "2.16.0+cu132",
+   "transformers": "5.27.1",
+   "openexr": "3.5.5"
+  },
+  "ffmpeg": "9.1-full_build-www.gyan.dev",
+  "hardware_decoders": [
+   "cuda",
+   "d3d11va"
+  ],
+  "ai": {
+   "torch": "2.16.0+cu132",
+   "device": "cuda",
+   "name": "NVIDIA GeForce RTX 5080 Laptop GPU"
+  },
+  "models": {
+   "sam2.1-small": true,
+   "sam2.1-base-plus": false,
+   "sam2.1-tiny": false,
+   "depth-anything-v2-small": true
+  }
+ },
+ "rows": [
+  {
+   "name": "Decode 4K HEVC, hardware",
+   "value": 369.68,
+   "unit": "frames/s",
+   "decoder": "cuda"
+  },
+  {
+   "name": "Decode 4K HEVC, CPU",
+   "value": 156.24,
+   "unit": "frames/s",
+   "decoder": "software"
+  },
+  {
+   "name": "Feature detection, cpu",
+   "value": 10.38,
+   "unit": "ms/frame"
+  },
+  {
+   "name": "Feature matching, cpu",
+   "value": 5.31,
+   "unit": "ms/frame"
+  },
+  {
+   "name": "Feature detection, hybrid",
+   "value": 2.84,
+   "unit": "ms/frame"
+  },
+  {
+   "name": "Feature matching, hybrid",
+   "value": 5.33,
+   "unit": "ms/frame"
+  },
+  {
+   "name": "Tracking",
+   "value": 354.77,
+   "unit": "source frames/s",
+   "step": 4
+  },
+  {
+   "name": "Reconstruction",
+   "value": 3.58,
+   "unit": "s"
+  },
+  {
+   "name": "Bundle adjustment",
+   "value": 0.97,
+   "unit": "s"
+  },
+  {
+   "name": "Solving every frame",
+   "value": 2.04,
+   "unit": "s"
+  },
+  {
+   "name": "Track and solve in total",
+   "value": 13.18,
+   "unit": "s",
+   "frames": 480
+  },
+  {
+   "name": "Focal length error",
+   "value": 0.11,
+   "unit": "%"
+  },
+  {
+   "name": "Largest camera position error",
+   "value": 0.02,
+   "unit": "% of path"
+  },
+  {
+   "name": "Depth estimation",
+   "value": 44.17,
+   "unit": "frames/s",
+   "peak_vram_mb": 3367
+  },
+  {
+   "name": "Mask propagation, sam2.1-small",
+   "value": 39.85,
+   "unit": "source frames/s",
+   "step": 4
+  },
+  {
+   "name": "Export with masks and depth",
+   "value": 31.6,
+   "unit": "frames/s"
+  },
+  {
+   "name": "Estimate for 10 min of 4K 240 fps, tracking only",
+   "value": 6.76,
+   "unit": "min",
+   "estimate": true
+  },
+  {
+   "name": "Peak memory of the engine",
+   "value": 2.69,
+   "unit": "GB"
+  },
+  {
+   "name": "Peak video memory in use",
+   "value": 5.5,
+   "unit": "GB"
+  },
+  {
+   "name": "Peak GPU load",
+   "value": 92,
+   "unit": "%"
+  }
+ ],
+ "file": "docs/benchmarks/results.json"
+}

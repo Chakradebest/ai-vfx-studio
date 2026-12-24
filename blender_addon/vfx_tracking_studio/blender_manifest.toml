@@ -1,0 +1,13 @@
+schema_version = "1.0.0"
+id = "vfx_tracking_studio"
+version = "0.1.0"
+name = "VFX Tracking Studio"
+tagline = "Import solved cameras, points, masks and depth for compositing"
+maintainer = "AI Motion Tracking & Blender VFX Studio"
+type = "add-on"
+tags = ["Import-Export", "Compositing", "Tracking"]
+blender_version_min = "4.2.0"
+license = ["SPDX:GPL-3.0-or-later"]
+
+[permissions]
+files = "Read scenes exported by the studio"

@@ -1,0 +1,425 @@
+"""Write a scene folder that the Blender add-on (or any other tool) can read.
+
+    scene.json                manifest, written last, so a partial export is never mistaken for a finished one
+    data/camera.npz           frames, matrix_world, lens_mm, focal_px, status, error_px
+    data/frame_map.npz        export_frame, source_frame, seconds
+    data/points.npz / .ply    sparse point cloud in scene units
+    data/reference.npz        points and the pixels they must project to, for verification
+    data/distance_<layer>.npy distance of a mask layer from the camera per frame
+    masks/<layer>/<frame>.png, depth/<frame>.exr, plate/..., occluders/<layer>.npz, lens/*.exr
+"""
+
+from __future__ import annotations
+
+import re
+import shutil
+import subprocess
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+from studio.compositing.matte import MaskFiles, finish, mask_size
+from studio.compositing.occlusion import layer_distance, layer_points, make_occluder
+from studio.core.camera import Intrinsics, to_blender_camera
+from studio.core.errors import StudioError
+from studio.core.transforms import apply_similarity, cv_poses_to_blender, decompose_similarity
+from studio.depth.align import to_scene_depth, visible_points
+from studio.jobs.context import JobContext
+from studio.media.ffmpeg import has_encoder, popen, tool
+from studio.media.images import write_exr, write_png
+from studio.media.stream import FrameStream
+from studio.reconstruction.pointcloud import write_ply
+from studio.schemas import exchange
+from studio.storage.files import read_json, write_json
+from studio.storage.project import Project
+from studio.tracking.solver import STATUS_NAMES, UNSOLVED, Solve
+
+DISTORTION_LIMIT_PX = 0.5  # below this the lens is treated as distortion free
+
+
+def needs_plate(info: dict, k: Intrinsics) -> str | None:
+    """Why the original file cannot be used directly in Blender, or None when it can."""
+    if k.max_distortion_px() * 1920 / info["width"] > DISTORTION_LIMIT_PX:
+        return "The lens distortion has to be removed."
+    if info["kind"] == "sequence":
+        return "Image sequences are renumbered for Blender."
+    if info["vfr"]:
+        return "The frame rate varies, which Blender cannot play in sync."
+    if info["rotation"]:
+        return "The footage is stored rotated."
+    if abs(info["pixel_aspect"] - 1) > 1e-3:
+        return "The pixels are not square."
+    return None
+
+
+def check(project: Project) -> list[dict]:
+    """Problems and notes before exporting. level is error, warning or info."""
+    out = []
+
+    def add(level, text, hint=""):
+        out.append({"level": level, "text": text, "hint": hint})
+
+    try:
+        project.media_path()
+    except StudioError as e:
+        add("error", e.message, e.hint)
+        return out
+    if not project.data["active_solve"]:
+        add("error", "There is no camera solve yet.", "Run Track and solve in the Tracking workspace.")
+        return out
+    try:
+        s = Solve(project.solve_dir(project.data["active_solve"]))
+    except StudioError as e:
+        add("error", e.message, e.hint)
+        return out
+    a, b = project.frame_range
+    if s.frames[0] > a or s.frames[-1] < b:
+        add("warning", f"The solve covers frames {s.frames[0]}–{s.frames[-1]}, the range is {a}–{b}.",
+            "Only solved frames are exported. Solve again to cover the new range.")
+    n = int((s.status == UNSOLVED).sum())
+    if n:
+        add("warning", f"{n} frames are not solved. The camera holds still or drifts there.", "Shorten the range.")
+    if s.meta["metrics"]["quality"] == "poor":
+        add("warning", "The solve quality is poor. Objects will slide against the footage.")
+    if s.meta["kind"] in ("tripod", "static"):
+        add("info", "This is a tripod solve: point positions and camera distance are not real.")
+    if not project.data["scene"]["metric"]:
+        add("info", "Scene scale is an assumption. Set a known distance in Scene for real units.")
+    info = project.media
+    why = needs_plate(info, s.k)
+    if why and "plate" in project.data["export"]["include"]:
+        add("info", f"{why} A corrected copy of the footage will be written.")
+    lo, hi = max(a, int(s.frames[0])), min(b, int(s.frames[-1]))
+    for x in project.layers():
+        if not x.occluder:
+            continue
+        have = set(MaskFiles(project, x.id).frames())
+        miss = sum(1 for f in range(lo, hi + 1) if f not in have)
+        if not have:
+            add("warning", f"“{x.name}” has no mask yet and will be left out.", "Draw or propagate it in Masking.")
+        elif miss:
+            add("warning", f"“{x.name}” is missing on {miss} frames, which will be empty.", "Propagate it over the whole range.")
+    return out
+
+
+def _encode_plate(info, pts, first, last, k: Intrinsics, mode: str, out: Path, ctx: JobContext) -> dict:
+    """Write the footage without lens distortion, one frame per source frame."""
+    w, h = info["width"], info["height"]
+    maps = None
+    if k.has_distortion:
+        maps = cv2.convertMaps(*k.undistort_map(), cv2.CV_16SC2)
+    deep = mode == "prores"
+    s = FrameStream(info, pts, first, last, size=(w, h), pix="rgb48" if deep else "rgb24", queue_size=6)
+    out.mkdir(parents=True, exist_ok=True)
+
+    def fix(item):
+        f, img = item
+        if maps:
+            img = cv2.remap(img, *maps, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+        return f, img
+
+    if mode == "png":
+        n = 0
+        with ThreadPoolExecutor(8) as ex:
+            pend = []
+            for item in s:
+                ctx.check()
+                pend.append(ex.submit(lambda it: write_png(out / f"{it[0]:06d}.png", fix(it)[1]), item))
+                if len(pend) >= 16:
+                    pend.pop(0).result()
+                n += 1
+                ctx.progress(n / len(s), f"Frame {item[0]}")
+            for p in pend:
+                p.result()
+        return {"kind": "sequence", "path": "plate/{frame:06d}.png"}
+    name = "plate.mov" if deep else "plate.mp4"
+    if deep:
+        enc = ["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0"]
+        fmt = "yuv422p10le"
+    elif has_encoder("h264_nvenc") and w <= 4096:
+        enc, fmt = ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "constqp", "-qp", "12", "-g", "12", "-bf", "0"], "yuv420p"
+    else:
+        enc, fmt = ["-c:v", "libx264", "-preset", "fast", "-crf", "10", "-g", "12", "-bf", "0"], "yuv420p"
+    fps = f"{info['fps_num']}/{info['fps_den']}"
+    p = popen([tool("ffmpeg"), "-y", "-v", "error", "-nostdin", "-f", "rawvideo", "-pix_fmt", "rgb48le" if deep else "rgb24",
+               "-s", f"{w}x{h}", "-r", fps, "-i", "pipe:0", "-vf",
+               f"scale=out_color_matrix=bt709:out_range=tv,format={fmt}", *enc, "-colorspace", "bt709",
+               "-color_primaries", "bt709", "-color_trc", "bt709", str(out / name)], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        for n, item in enumerate(s, 1):
+            ctx.check()
+            p.stdin.write(fix(item)[1].tobytes())
+            ctx.progress(n / len(s), f"Frame {item[0]}")
+        p.stdin.close()
+        err = p.stderr.read()
+        if p.wait():
+            raise StudioError("plate_failed", "The corrected footage could not be written.", "Check free disk space.",
+                              {"ffmpeg": err.decode(errors="replace")[-400:]})
+    except OSError as e:
+        raise StudioError("plate_failed", "The corrected footage could not be written.", "Check free disk space.",
+                          {"error": str(e)}) from e
+    finally:
+        s.close()
+        if p.poll() is None:
+            p.kill()
+        p.wait()
+    return {"kind": "movie", "path": f"plate/{name}", "frame_offset": 0}
+
+
+def export_scene(project: Project, target: Path, ctx: JobContext | None = None) -> dict:
+    ctx = ctx or JobContext()
+    target = Path(target)
+    problems = [c for c in check(project) if c["level"] == "error"]
+    if problems:
+        raise StudioError("not_ready", problems[0]["text"], problems[0]["hint"])
+    old = read_json(target / exchange.MANIFEST_NAME) if target.exists() else None
+    if target.exists() and any(target.iterdir()) and (old or {}).get("schema") != exchange.SCHEMA:
+        raise StudioError("export_folder", "This folder already contains other files.",
+                          "Choose an empty folder or a folder with an earlier export.")
+    opts = project.data["export"]
+    inc = set(opts["include"])
+    info = dict(project.media, path=str(project.media_path()))
+    with np.load(project.path("media", "index.npz")) as z:
+        pts = z["pts"]
+    solve = Solve(project.solve_dir(project.data["active_solve"]))
+    ra, rb = project.frame_range
+    first, last = max(ra, int(solve.frames[0])), min(rb, int(solve.frames[-1]))
+    if last < first:
+        raise StudioError("range_outside", "The frame range does not overlap the solve.", "Solve again for this range.")
+    sel = slice(first - int(solve.frames[0]), last - int(solve.frames[0]) + 1)
+    n = last - first + 1
+    start = int(opts.get("frame_start", 1))
+    exp = lambda f: f - first + start  # noqa: E731
+    align = np.array(project.data["alignment"]) if project.data["alignment"] else np.eye(4)
+    scale = decompose_similarity(align)[0]
+    k = solve.k
+    undist = k.max_distortion_px() * 1920 / info["width"] > DISTORTION_LIMIT_PX
+    pin = k.pinhole()
+    sensor = float(project.data["camera"].get("sensor_width_mm") or 36.0)
+    bc = to_blender_camera(pin, sensor)
+
+    tmp = target.with_name(f".{target.name}.partial")
+    shutil.rmtree(tmp, ignore_errors=True)
+    (tmp / "data").mkdir(parents=True)
+    try:
+        with ctx.stage("Exporting camera"):
+            mw = cv_poses_to_blender(solve.r[sel], solve.t[sel], align)
+            ef = np.arange(start, start + n)
+            np.savez(tmp / "data/camera.npz", frames=ef, matrix_world=mw, focal_px=solve.focal[sel],
+                     lens_mm=solve.focal[sel] * sensor / info["width"], status=solve.status[sel], error_px=solve.error[sel])
+            np.savez(tmp / "data/frame_map.npz", export_frame=ef, source_frame=np.arange(first, last + 1), seconds=pts[first:last + 1])
+            world = apply_similarity(align, solve.xyz)
+            _write_reference(tmp / "data/reference.npz", solve, info, pin, align, first, last, exp)
+        man = {
+            "schema": exchange.SCHEMA, "schema_version": exchange.SCHEMA_VERSION,
+            "project": {"id": project.data["id"], "name": project.name},
+            "generator": {"name": "AI Motion Tracking & Blender VFX Studio", "version": "0.1.0", "exported": time.time()},
+            "source": {key: info.get(key) for key in ("fingerprint", "width", "height", "codec", "pix_fmt", "color", "vfr",
+                                                       "time_base", "timecode", "rotation", "camera_make", "camera_model", "lens_model")}
+            | {"file_name": Path(info["path"]).name, "frame_count": info["frame_count"], "first_frame": first, "last_frame": last},
+            "timing": {"fps_num": info["fps_num"], "fps_den": info["fps_den"], "frame_count": n, "frame_start": start,
+                       "variable_source_rate": bool(info["vfr"]), "frame_map": "data/frame_map.npz"},
+            "camera": {"file": "data/camera.npz", "width": info["width"], "height": info["height"], "fx": pin.fx, "fy": pin.fy,
+                       "cx": pin.cx, "cy": pin.cy, "lens_mm": bc.lens_mm, "sensor_width_mm": sensor, "sensor_fit": "HORIZONTAL",
+                       "shift_x": bc.shift_x, "shift_y": bc.shift_y, "pixel_aspect_x": bc.pixel_aspect_x,
+                       "pixel_aspect_y": bc.pixel_aspect_y, "variable_focal": solve.meta["zoom"],
+                       "focal_confidence": solve.meta["focal_confidence"], "focal_uncertainty": solve.meta["focal_uncertainty"]},
+            "distortion": {"model": "brown", "k1": k.k1, "k2": k.k2, "p1": k.p1, "p2": k.p2, "removed_from_plate": undist,
+                           "max_displacement_px": k.max_distortion_px()},
+            "conventions": exchange.CONVENTIONS,
+            "scene": {"metric": bool(project.data["scene"]["metric"]), "scale_note": project.data["scene"].get("scale_note", ""),
+                      "solver_to_scene": align.tolist(), "kind": solve.meta["kind"], "typical_distance": _typical(solve, scale)},
+            "points": None, "plate": None, "masks": [], "depth": None, "occluders": [],
+            "solve": {"id": solve.meta["id"], "metrics": solve.meta["metrics"], "warnings": solve.meta["warnings"],
+                      "status_codes": {str(a): b for a, b in STATUS_NAMES.items()}},
+            "models": [], "settings": {"tracking": project.data["tracking"], "camera": project.data["camera"]},
+            "reference": "data/reference.npz",
+        }
+        if "points" in inc:
+            with ctx.stage("Exporting points"):
+                np.savez(tmp / "data/points.npz", xyz=world.astype(np.float32), rgb=solve.rgb, confidence=solve.conf.astype(np.float32),
+                         error_px=solve.point_err.astype(np.float32), track_length=solve.length)
+                write_ply(tmp / "data/points.ply", world, solve.rgb, solve.conf, solve.point_err)
+                man["points"] = {"file": "data/points.npz", "ply": "data/points.ply", "count": len(world)}
+        if undist:
+            with ctx.stage("Exporting lens maps"):
+                (tmp / "lens").mkdir()
+                for name, (mx, my) in (("undistort", k.undistort_map()), ("redistort", k.redistort_map())):
+                    # ST map: normalized source position for every pixel, origin at the bottom left.
+                    write_exr(tmp / f"lens/{name}.exr", {"R": (mx + 0.5) / k.width, "G": 1 - (my + 0.5) / k.height,
+                                                          "B": np.zeros_like(mx)})
+                man["distortion"]["st_maps"] = {"undistort": "lens/undistort.exr", "redistort": "lens/redistort.exr"}
+        if "plate" in inc:
+            why = needs_plate(info, k)
+            mode = opts.get("plate", "auto")
+            if mode in ("auto", "source") and not why:
+                man["plate"] = {"kind": "movie", "path": info["path"], "external": True, "undistorted": True, "frame_offset": first}
+            else:
+                if mode in ("auto", "source"):
+                    mode = "prores" if "10" in (info.get("pix_fmt") or "") or "12" in (info.get("pix_fmt") or "") else "h264"
+                with ctx.stage("Writing footage"):
+                    kk = k if undist else pin
+                    man["plate"] = _encode_plate(info, pts, first, last, kk, mode, tmp / "plate", ctx) | {"undistorted": True}
+                    if mode == "png":
+                        for f in sorted((tmp / "plate").glob("*.png"), reverse=exp(0) > 0):
+                            f.rename(f.with_name(f"{exp(int(f.stem)):06d}.png"))
+        if "masks" in inc or "occluders" in inc:
+            _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, align, scale, undist, ctx)
+        if "depth" in inc and project.data["depth"].get("active"):
+            _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undist, ctx)
+        write_json(tmp / exchange.MANIFEST_NAME, man)
+        bad = exchange.validate(man, str(tmp))
+        if bad:
+            raise StudioError("export_invalid", "The export did not pass its own validation.", "Please report this.", {"problems": bad})
+        with ctx.stage("Finishing"):
+            _publish(tmp, target)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return man
+
+
+def _typical(solve: Solve, scale: float) -> float:
+    i = len(solve.frames) // 2
+    z = solve.xyz @ solve.r[i][2] + solve.t[i][2]
+    z = z[z > 0]
+    return float(np.median(z) * scale) if len(z) else 10.0
+
+
+def _write_reference(path: Path, solve: Solve, info: dict, pin: Intrinsics, align, first, last, exp, frames=12, per=60) -> None:
+    """Expected pixels in the undistorted image, computed straight from the solver pose."""
+    ff, xx, uu = [], [], []
+    rng = np.random.default_rng(0)
+    for f in np.unique(np.linspace(first, last, frames).astype(int)):
+        i = solve.index(int(f))
+        idx, _, _ = visible_points(solve, i, info["width"], info["height"], 0.3)
+        if len(idx) > per:
+            idx = rng.choice(idx, per, replace=False)
+        uv = solve.intrinsics(i).pinhole().project(solve.r[i], solve.t[i], solve.xyz[idx])
+        ff.append(np.full(len(idx), exp(int(f)))), xx.append(apply_similarity(align, solve.xyz[idx])), uu.append(uv)
+    np.savez(path, frame=np.concatenate(ff), xyz=np.concatenate(xx), uv=np.concatenate(uu))
+
+
+def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, align, scale, undist, ctx) -> None:
+    w, h = info["width"], info["height"]
+    mw, mh = mask_size(info)
+    layers = [x for x in project.layers() if x.occluder and MaskFiles(project, x.id).frames()]
+    for order, x in enumerate(layers):
+        files = MaskFiles(project, x.id)
+        idx = layer_points(solve, files, x, info)
+        if "masks" in inc:
+            with ctx.stage(f"Exporting mask “{x.name}”"):
+                d = tmp / "masks" / x.id
+                d.mkdir(parents=True)
+                maps = solve.k.undistort_map(mw, mh) if undist else None
+                done = [0]
+
+                def one(job, x=x, files=files, maps=maps, d=d, done=done):
+                    f, rgb = job
+                    m = files.read(f)
+                    if m is None:
+                        m = np.full((mh, mw), 255 if x.invert else 0, np.uint8)
+                    m = finish(m, x, rgb, m.shape[1] / w)
+                    if maps:
+                        m = cv2.remap(m, *maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+                    if m.shape != (h, w):
+                        m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
+                    write_png(d / f"{exp(f):06d}.png", m)
+                    done[0] += 1
+                    ctx.progress(done[0] / (last - first + 1), f"Frame {f}")
+
+                src = FrameStream(info, pts, first, last, size=(mw, mh), pix="rgb24") if x.refine_edges \
+                    else ((f, None) for f in range(first, last + 1))
+                with ThreadPoolExecutor(8) as ex:
+                    pend = []
+                    for job in src:
+                        ctx.check()
+                        pend.append(ex.submit(one, job))
+                        if len(pend) >= 24:
+                            pend.pop(0).result()
+                    for p in pend:
+                        p.result()
+                entry = {"id": x.id, "name": x.name, "pattern": f"masks/{x.id}/{{frame:06d}}.png", "order": order,
+                         "color": x.color, "depth_mode": "front", "model": x.engine}
+                dist = layer_distance(solve, idx, x)
+                if dist:
+                    v = dist["distance"][first - int(solve.frames[0]):last - int(solve.frames[0]) + 1] * scale
+                    np.save(tmp / f"data/distance_{x.id}.npy", v.astype(np.float32))
+                    entry.update(depth_mode="distance", distance_file=f"data/distance_{x.id}.npy",
+                                 distance_source=dist["source"], distance_points=dist["points"])
+                elif x.depth_mode == "auto":
+                    ctx.warn(f"no_distance_{x.id}", f"“{x.name}” has too few solved points to know its distance.",
+                             "It will cover every 3D object in Blender. Set its distance there or in Masking.")
+                man["masks"].append(entry)
+                if x.engine and x.engine not in [m["id"] for m in man["models"]]:
+                    man["models"].append({"id": x.engine, "use": "segmentation"})
+        if "occluders" in inc:
+            occ = make_occluder(solve, files, x, info, idx)
+            if occ:
+                (tmp / "occluders").mkdir(exist_ok=True)
+                np.savez(tmp / f"occluders/{x.id}.npz", vertices=apply_similarity(align, occ["vertices"]))
+                man["occluders"].append({"id": x.id, "name": x.name, "file": f"occluders/{x.id}.npz", "points": occ["points"],
+                                         "relative_residual": occ["residual"], "source_frame": occ["frame"]})
+
+
+def _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undist, ctx) -> None:
+    folder = project.path(project.data["depth"]["active"])
+    meta = read_json(folder / "depth.json")
+    if meta is None or not (folder / "align.npz").exists():
+        ctx.warn("depth_missing", "Depth has not been aligned to the current solve, so it was left out.", "Open Depth and align it.")
+        return
+    if meta.get("solve") != solve.meta["id"]:
+        ctx.warn("depth_stale", "Depth was aligned to another solve, so it was left out.", "Align it again in Depth.")
+        return
+    with np.load(folder / "align.npz") as z:
+        al = {k: z[k] for k in z.files}
+    if not bool(al["aligned"]):
+        ctx.warn("depth_unaligned", "Depth could not be tied to the scene and was left out.")
+        return
+    pos = {int(f): i for i, f in enumerate(al["frames"])}
+    if any(f not in pos for f in range(first, last + 1)):
+        ctx.warn("depth_range", "Depth does not cover the whole range, so it was left out.", "Run depth for the full range.")
+        return
+    far = 50 * _typical(solve, 1.0)
+    mw, mh = mask_size(info)
+    maps = solve.k.undistort_map(mw, mh) if undist else None
+    (tmp / "depth").mkdir()
+    with ctx.stage("Exporting depth"):
+        def one(f):
+            pred = np.load(folder / "pred" / f"{f:06d}.npy")
+            pred = cv2.resize(pred.astype(np.float32), (mw, mh), interpolation=cv2.INTER_LINEAR)
+            if maps:
+                pred = cv2.remap(pred, *maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            i = pos[f]
+            z = to_scene_depth(pred, al["a"][i], al["b"][i], far) * scale
+            write_exr(tmp / "depth" / f"{exp(f):06d}.exr", {"Y": np.minimum(z, 60000)}, half=True)
+
+        with ThreadPoolExecutor(8) as ex:
+            for n, _ in enumerate(ex.map(one, range(first, last + 1)), 1):
+                ctx.check()
+                ctx.progress(n / (last - first + 1), f"Frame {first + n - 1}")
+    e = al["error"][np.isfinite(al["error"])]
+    man["depth"] = {"pattern": "depth/{frame:06d}.exr", "channel": "Y", "width": mw, "height": mh, "units": "scene",
+                    "source": "monocular estimate scaled to the camera solve", "median_relative_error": float(np.median(e)) if len(e) else None,
+                    "far": float(min(far * scale, 60000))}
+    man["models"].append({"id": meta["model"], "use": "depth"})
+
+
+def _publish(tmp: Path, target: Path) -> None:
+    """Move the finished export into place. Files the user added to the folder are left alone."""
+    target.mkdir(parents=True, exist_ok=True)
+    (target / exchange.MANIFEST_NAME).unlink(missing_ok=True)
+    new = {f.relative_to(tmp) for f in tmp.rglob("*") if f.is_file()}
+    try:
+        for sub in ("masks", "depth", "plate"):  # frames from an earlier, longer export
+            for f in (target / sub).rglob("*"):
+                if f.is_file() and re.fullmatch(r"\d{6}\.(png|exr)", f.name) and f.relative_to(target) not in new:
+                    f.unlink()
+        for rel in sorted(new, key=lambda r: r.name == exchange.MANIFEST_NAME):
+            (target / rel).parent.mkdir(parents=True, exist_ok=True)
+            (tmp / rel).replace(target / rel)
+    except PermissionError as e:
+        raise StudioError("export_locked", f"“{Path(e.filename or '').name}” is in use by another program.",
+                          "Close the scene in Blender, or export to a new folder.") from e
