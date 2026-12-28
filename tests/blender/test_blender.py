@@ -63,6 +63,8 @@ def test_import_and_render(export, exe, tmp_path):
     assert r["before"] == r["after"] and r["nodes"][0] == r["nodes"][1] and r["kept_user_object"]
     assert r["fps"] == pytest.approx(30) and r["range"] == [1, 60]
     a = r["areas"]
+    assert r["sheet_hidden"], "the stand-in for a masked object cuts objects in the 3D view"
+    assert r["distances"] and r["depth_nodes"][0] is False
     assert a["front"] > 0.97 * a["front_no_mask"], "an object in front of the wall must stay visible"
     assert 0.02 * a["behind_no_mask"] < a["behind"] < 0.75 * a["behind_no_mask"], "an object behind the wall must be partly hidden"
     # What must remain visible follows from ground truth: the unhidden object minus the true wall.

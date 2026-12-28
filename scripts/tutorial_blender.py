@@ -17,6 +17,7 @@ addon.register()
 bpy.context.preferences.view.show_splash = False
 bpy.context.preferences.view.ui_scale = 0.72
 places = {}
+BEHIND = 60
 
 
 def view():
@@ -61,16 +62,13 @@ def load():
         bpy.ops.vfxts.import_project(filepath=os.path.join(scene_dir, "scene.json"))
         sc = bpy.context.scene
         sc.frame_set((sc.frame_start + sc.frame_end) // 2)
-        bpy.ops.view3d.view_all()
-        area.spaces.active.region_3d.view_perspective = "PERSP"
-        area.spaces.active.region_3d.view_distance *= 0.5
+        bpy.ops.view3d.view_center_camera()
 
 
 def camera():
     _, area, _, _ = view()
     s = area.spaces.active
     s.region_3d.view_perspective = "CAMERA"
-    s.shading.type = "MATERIAL"
     bpy.context.scene.frame_set(bpy.context.scene.frame_end)  # from here the floor behind the pillar can be seen
     win, area, region, _ = view()
     with bpy.context.temp_override(window=win, area=area, region=region):
@@ -119,6 +117,18 @@ def put():
     ob = bpy.context.object
     print("PLACED", importer.place(bpy.context, ob, eye, way), [round(v, 3) for v in ob.location])
     importer.shadow_floor(bpy.context, exchange.load(scene_dir)[0], ob)
+
+
+def behind(on):
+    """The frame on which the pillar hides most of the head, with and without the live masks."""
+    sc = bpy.context.scene
+    sc.frame_set(BEHIND)
+    if not on:
+        with bpy.context.temp_override(**dict(zip(("window", "area", "region"), view()[:3]))):
+            bpy.ops.vfxts.live_masks()
+            view()[1].spaces.active.shading.type = "MATERIAL"  # the same look, only without masks
+    else:
+        addon.live(bpy.context)
 
 
 def finish():
@@ -173,7 +183,8 @@ def notes():
 
 
 STEPS = [empty, first, panel, lambda: None, second, load, lambda: picture("3_imported"), camera, lambda: picture("4_camera"), add, lambda: None,
-         lambda: picture("5_added"), put, lambda: None, lambda: picture("6_placed"), finish, save, scene, lambda: None, lambda: None, lambda: picture("7_model"),
+         lambda: picture("5_added"), put, lambda: None, lambda: picture("6_placed"), lambda: behind(True), lambda: None, lambda: picture("6_behind"), lambda: behind(False), lambda: None, lambda: picture("6_nomask"),
+         lambda: behind(True), finish, save, scene, lambda: None, lambda: None, lambda: picture("7_model"),
          *[f for k in (1, 2, 3) for f in (lambda k=k: look(k), lambda: None, lambda k=k: picture(f"8_model{k}"))], notes]
 
 

@@ -210,15 +210,16 @@ def import_occluders(scene, man, root):
     for o in man["occluders"]:
         with np.load(exchange.safe_join(root, o["file"]), allow_pickle=False) as z:
             v = z["vertices"]
+            f = z["faces"].tolist() if "faces" in z.files else [tuple(range(len(v)))]
         me = bpy.data.meshes.new("Occluder %s" % o["name"])
-        me.from_pydata([tuple(p) for p in v.tolist()], [], [tuple(range(len(v)))])
+        me.from_pydata([tuple(p) for p in v.tolist()], [], f)
         me.update()
         new = find(bpy.data.objects, man, "occluder:" + o["id"]) is None
         ob = _object(man, "occluder:" + o["id"], "Occluder %s" % o["name"], me, coll)
         ob.is_holdout = True
         ob.display_type = "WIRE"
-        if new:  # masks already do this job; geometry is an alternative the user turns on
-            ob.hide_render = True
+        if new or ob.hide_render:  # masks already do this job, with cleaner edges; geometry is an alternative the user turns on
+            ob.hide_render = ob.hide_viewport = True
         out.append(ob)
     return out
 
@@ -242,6 +243,8 @@ def import_masks(scene, man, root):
     out = []
     for m in man.get("masks") or []:
         im = load_sequence(man, root, "mask:" + m["id"], "Mask %s" % m["name"], m["pattern"])
+        if m.get("distance_map"):
+            load_sequence(man, root, "maskz:" + m["id"], "Distance %s" % m["name"], m["distance_map"]["pattern"])
         x = st.layers.add()
         x.name, x.layer_id = m["name"], m["id"]
         x.has_distance = m["depth_mode"] == "distance"

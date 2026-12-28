@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compositing: footage, rendered CG and foreground that covers the CG.
 
-For every mask layer the CG is hidden where   mask * (CG depth > layer distance).
+For every mask layer the CG is hidden where   mask * (CG depth > layer distance at that pixel).
 A virtual object in front of the real wall therefore stays visible, and one behind it is covered.
 Optional scene depth hides the CG wherever the estimated real surface is nearer than the CG.
 """
@@ -113,11 +113,15 @@ def build(scene, man, root):
             dist = np.load(exchange.safe_join(root, m["distance_file"]), allow_pickle=False)
             if len(dist) != len(frames):
                 raise exchange.ManifestError(["The distance of layer %s does not match the frame range." % nm])
+            zm = find(bpy.data.images, man, "maskz:" + layer.layer_id) if m.get("distance_map") else None
             vn = b.node("CompositorNodeValue", "Distance " + layer.layer_id, -420, y - 160, "Distance " + nm)
             vn.outputs[0].default_value = float(dist[0])
             compat.set_curves(tree, "VFX layer distances", 'nodes["%s"].outputs[0].default_value' % vn.name, frames, dist)
             off = b.value(_bias_name(layer), 0.0, -420, y - 260)
-            limit = b.math("ADD", vn.outputs[0], off, "Limit " + nm, -220, y - 200)
+            away = vn.outputs[0]
+            if zm is not None:  # a distance for every pixel, because large things are nearer at one end
+                away = b.sequence(zm, "Distances " + nm, man, -900, y - 200)
+            limit = b.math("ADD", away, off, "Limit " + nm, -220, y - 200)
             behind = b.math("GREATER_THAN", z, limit, "Behind " + nm, -20, y - 160)
             gate = b.math("MAXIMUM", gate, behind, "Gate " + nm, 160, y - 100)
         on = b.value(_on_name(layer), 1.0, 160, y - 220)
@@ -125,7 +129,7 @@ def build(scene, man, root):
         add(b.math("MULTIPLY", mask, gate, "Cover " + nm, 520, y), y)
         y -= 420
     dim = find(bpy.data.images, man, "depth")
-    if dim is not None and man.get("depth"):
+    if dim is not None and man.get("depth") and st.use_depth:  # nodes that are only turned off would still read a file per frame
         real = b.sequence(dim, "Scene depth", man, -900, y)
         ratio = b.math("DIVIDE", z, real, "Depth ratio", -200, y)
         # 0 where the CG is nearer, 1 where it is clearly behind. The ramp hides noise in the estimate.
@@ -164,6 +168,11 @@ def _bias_name(x):
 
 def _tree(scene):
     return scene.compositing_node_group if compat.NEW_COMPOSITOR else scene.node_tree
+
+
+def exists(scene):
+    tree = _tree(scene)
+    return tree is not None and any(n.name.startswith(PREFIX) for n in tree.nodes)
 
 
 def sync(scene):

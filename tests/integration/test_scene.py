@@ -112,7 +112,7 @@ def test_a_plain_object_gets_its_distance_from_the_model(built):
     from studio.compositing.matte import MaskFiles, mask_size
     from studio.compositing.occlusion import layer_distance, surface_points
     from studio.diagnostics.synthetic import object_mask
-    from studio.export.exporter import _model_vertices
+    from studio.export.exporter import _model_surface
     from studio.tracking.solver import Solve
     p, sc = built
     s = Solve(p.solve_dir(p.data["active_solve"]))
@@ -122,7 +122,7 @@ def test_a_plain_object_gets_its_distance_from_the_model(built):
         f.write(n, cv2.resize(object_mask(sc, n, "wall"), mask_size(p.media), interpolation=cv2.INTER_NEAREST))
     nothing = np.zeros(0, int)
     assert layer_distance(s, nothing, x) is None
-    d = layer_distance(s, nothing, x, surface_points(s, f, x, p.media, _model_vertices(p, np.array(p.data["alignment"]))))
+    d = layer_distance(s, nothing, x, surface_points(s, f, x, p.media, _model_surface(p, np.array(p.data["alignment"]))[0]))
     from studio.compositing.occlusion import layer_points
     tracked = layer_distance(s, layer_points(s, f, x, p.media), x)
     assert d["source"] == "scene model" and tracked["source"] == "points"

@@ -15,6 +15,8 @@
 | "This camera move fits any focal length from…" | Moving straight ahead hides the focal length. Enter it under Tracking, Camera |
 | Objects slide in Blender | Most often the object is at the wrong distance: use *Place on footage*. Otherwise look at the timeline: yellow and red bars are uncertain frames. In Blender press *Check alignment*; above 0.5 px, update the assets |
 | Object drifts slowly over a long shot | There is no loop closure. Shorten the range or solve it in parts |
+| Masks do not show in Blender's 3D view, or cut objects with straight lines | Install the add-on again from the app, press *Import project* again, and use *Show masks in the view* under *Occlusion* |
+| Houses are called trees, or cars are painted on the road | The scene was built with 0.2.0. Press *Build scene* again |
 | The mask covers an object that is in front | Masking, *Depth order*: choose *Set by hand*. In Blender, change *Distance offset* or the layer's order |
 | "has too few solved points to know its distance" | The object is plain or moving. Set its distance by hand |
 | Mask loses the object | Go to that frame, correct it with click or brush, approve it, propagate again |

@@ -25,10 +25,11 @@ import numpy as np
 from studio import __version__
 from studio.compositing.matte import MaskFiles, finish, mask_size
 from studio.compositing.occlusion import (
+    distance_map,
     layer_distance,
     layer_points,
     make_occluder,
-    surface_points,
+    on_surface,
 )
 from studio.core.camera import Intrinsics, to_blender_camera
 from studio.core.errors import StudioError
@@ -37,7 +38,7 @@ from studio.depth.align import to_scene_depth, visible_points
 from studio.jobs.context import JobContext
 from studio.media.ffmpeg import has_encoder, popen, tool
 from studio.media.images import write_exr, write_png
-from studio.media.stream import FrameStream
+from studio.media.stream import FrameStream, fit_size
 from studio.reconstruction.pointcloud import write_ply
 from studio.schemas import exchange
 from studio.storage.files import read_json, write_json
@@ -341,12 +342,14 @@ def _write_reference(path: Path, solve: Solve, info: dict, pin: Intrinsics, alig
 
 
 def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, align, scale, undist, ctx) -> None:
-    w, h = info["width"], info["height"]
+    w = info["width"]
     mw, mh = mask_size(info)
     layers = [x for x in project.layers() if x.occluder and MaskFiles(project, x.id).frames()]
+    scene = _model_surface(project, align) if layers else None
     for order, x in enumerate(layers):
         files = MaskFiles(project, x.id)
         idx = layer_points(solve, files, x, info)
+        own = on_surface(solve, files, x, info, scene[0]) if scene else np.zeros(0, bool)
         if "masks" in inc:
             with ctx.stage(f"Exporting mask “{x.name}”"):
                 d = tmp / "masks" / x.id
@@ -362,8 +365,8 @@ def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, a
                     m = finish(m, x, rgb, m.shape[1] / w)
                     if maps:
                         m = cv2.remap(m, *maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-                    if m.shape != (h, w):
-                        m = cv2.resize(m, (w, h), interpolation=cv2.INTER_LINEAR)
+                    if m.shape != (mh, mw):  # Blender enlarges it; a larger file would only play slower
+                        m = cv2.resize(m, (mw, mh), interpolation=cv2.INTER_LINEAR)
                     write_png(d / f"{exp(f):06d}.png", m)
                     done[0] += 1
                     ctx.progress(done[0] / (last - first + 1), f"Frame {f}")
@@ -382,13 +385,17 @@ def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, a
                 entry = {"id": x.id, "name": x.name, "pattern": f"masks/{x.id}/{{frame:06d}}.png", "order": order,
                          "color": x.color, "depth_mode": "front", "model": x.engine}
                 dist = layer_distance(solve, idx, x)
-                if dist is None and x.depth_mode == "auto" and (model := _model_vertices(project, align)) is not None:
-                    dist = layer_distance(solve, idx, x, surface_points(solve, files, x, info, model))
+                if dist is None and x.depth_mode == "auto" and own.sum() >= 20:
+                    dist = layer_distance(solve, idx, x, scene[0][own])
                 if dist:
                     v = dist["distance"][first - int(solve.frames[0]):last - int(solve.frames[0]) + 1] * scale
                     np.save(tmp / f"data/distance_{x.id}.npy", v.astype(np.float32))
                     entry.update(depth_mode="distance", distance_file=f"data/distance_{x.id}.npy",
                                  distance_source=dist["source"], distance_points=dist["points"])
+                    if dist["source"] != "manual":
+                        p, gap = (scene[0][own], scene[2]) if own.sum() >= 200 else (solve.xyz[idx], 0.0)
+                        if len(p) >= 40:
+                            entry["distance_map"] = _export_distance(solve, info, p, gap, dist["distance"], tmp, x, first, last, exp, scale, ctx)
                 elif x.depth_mode == "auto":
                     ctx.warn(f"no_distance_{x.id}", f"“{x.name}” has too few solved points to know its distance.",
                              "It will cover every 3D object in Blender. Set its distance there or in Masking.")
@@ -396,12 +403,40 @@ def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, a
                 if x.engine and x.engine not in [m["id"] for m in man["models"]]:
                     man["models"].append({"id": x.engine, "use": "segmentation"})
         if "occluders" in inc:
-            occ = make_occluder(solve, files, x, info, idx)
+            occ = None
+            if own.sum() >= 200:  # its real shape
+                f = scene[1][own[scene[1]].all(1)]
+                used, f = np.unique(f, return_inverse=True)
+                (tmp / "occluders").mkdir(exist_ok=True)
+                np.savez(tmp / f"occluders/{x.id}.npz", vertices=apply_similarity(align, scene[0][used]).astype(np.float32), faces=f.reshape(-1, 3).astype(np.int32))
+                man["occluders"].append({"id": x.id, "name": x.name, "file": f"occluders/{x.id}.npz", "points": len(used), "shape": "scene model"})
+            else:
+                occ = make_occluder(solve, files, x, info, idx)
             if occ:
                 (tmp / "occluders").mkdir(exist_ok=True)
                 np.savez(tmp / f"occluders/{x.id}.npz", vertices=apply_similarity(align, occ["vertices"]))
                 man["occluders"].append({"id": x.id, "name": x.name, "file": f"occluders/{x.id}.npz", "points": occ["points"],
                                          "relative_residual": occ["residual"], "source_frame": occ["frame"]})
+
+
+def _export_distance(solve, info, points, spacing, usual, tmp, x, first, last, exp, scale, ctx) -> dict:
+    """Pictures of how far away the masked object is at every pixel."""
+    w, h = fit_size(info["width"], info["height"], 480)
+    d = tmp / "masks" / x.id / "distance"
+    d.mkdir()
+    with ctx.stage(f"Measuring “{x.name}”"), ThreadPoolExecutor(8) as ex:
+        def one(f):
+            i = solve.index(f)
+            z = distance_map(points, solve.r[i], solve.t[i], solve.intrinsics(i).pinhole(), spacing, (w, h))
+            if z is None:
+                z = np.full((h, w), usual[f - int(solve.frames[0])], np.float32)
+            # A little farther, so that an object that touches the surface is not cut by the surface's own roughness.
+            write_exr(d / f"{exp(f):06d}.exr", {"Y": np.minimum((z + 0.6 * spacing) * scale, 60000)}, half=True)
+
+        for n, _ in enumerate(ex.map(one, range(first, last + 1)), 1):
+            ctx.check()
+            ctx.progress(n / (last - first + 1), f"Frame {first + n - 1}")
+    return {"pattern": f"masks/{x.id}/distance/{{frame:06d}}.exr", "width": w, "height": h}
 
 
 def _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undist, ctx) -> None:
@@ -447,8 +482,8 @@ def _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undis
     man["models"].append({"id": meta["model"], "use": "depth"})
 
 
-def _model_vertices(project, align) -> np.ndarray | None:
-    """The reconstructed scene in solver units, when there is one for the active solve."""
+def _model_surface(project, align) -> tuple[np.ndarray, np.ndarray, float] | None:
+    """Vertices, triangles and their size of the reconstructed scene in solver units, when there is one for the active solve."""
     rel = (project.data.get("model") or {}).get("active")
     if not rel or not (project.path(rel) / "objects.json").exists():
         return None
@@ -457,8 +492,8 @@ def _model_vertices(project, align) -> np.ndarray | None:
     if meta["solve"] != project.data["active_solve"]:
         return None
     guessed = [e["index"] for e in meta["objects"] if e.get("guessed")]
-    v = a["vertices"][np.unique(a["faces"][~np.isin(a["owner"], guessed)])]
-    return apply_similarity(np.linalg.inv(align), v)
+    used, f = np.unique(a["faces"][~np.isin(a["owner"], guessed)], return_inverse=True)
+    return apply_similarity(np.linalg.inv(align), a["vertices"][used]), f.reshape(-1, 3), meta["voxel"] / decompose_similarity(align)[0]
 
 
 def _export_model(project, tmp, man, align, ctx) -> None:

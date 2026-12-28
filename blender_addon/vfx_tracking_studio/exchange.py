@@ -184,6 +184,8 @@ def validate(d, root=None):
         mode = need(m, label, "depth_mode", lambda v: v in DEPTH_MODES, "one of %s" % (DEPTH_MODES,))
         if mode == "distance":
             file_ref(m.get("distance_file"), label + ".distance_file")
+            if m.get("distance_map"):
+                pattern_ref(m["distance_map"].get("pattern"), label + ".distance_map.pattern", start, count)
         pattern_ref(m.get("pattern"), label + ".pattern", start, count)
     if d.get("depth"):
         pattern_ref(d["depth"].get("pattern"), "depth.pattern", start, count)

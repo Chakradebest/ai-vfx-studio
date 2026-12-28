@@ -52,7 +52,7 @@ Then it names what it sees and splits the surface into objects. *Fast*, *Balance
 
 ![The map](../images/map.png)
 
-What the camera never saw is missing. Ground that is hidden under trees or behind houses is filled in and is a separate object, *Filled ground*. Moving things do not become part of the model. The
+What the camera never saw is missing. Ground that is hidden under trees or behind houses is filled in and is a separate object, *Filled ground*. Cars, people and animals that move are recognized and left out; parked cars stay. The
 names are guesses by an AI model that knows 150 kinds of things; expect some wrong ones. It works best when the camera moves around or along the place.
 
 **Ground, origin and size.** The floor is detected when it is visible. Without a flight record the scene is scaled as if the camera were 1.6 m above it, or 30 m when it clearly flies. For real units,
@@ -91,14 +91,16 @@ around the click, or on the reconstructed scene when it is there, which is more 
 **The reconstructed scene.** Every object is its own mesh, with its origin on the ground, sorted into collections. *In renders* decides what it does: *Visible*, *Hides what is behind it*,
 *Catches shadows* or *Not rendered*. *Lit by my lamps* switches from the light of the video to the lights of your Blender scene. Delete or move single objects freely; *Update the scene* brings them back.
 
+**Show masks in the view**, under **Occlusion**, makes the 3D view look like the finished render. It is on after an import. Turn it off when playback is too slow; renders always use the masks.
+
 Under **Occlusion**:
 
 | Method | Best for | Limits |
 |---|---|---|
-| Mask layers, by distance | Walls, doors, furniture, trees | One distance per layer and frame. An object cannot be half in front of a slanted wall |
+| Mask layers, by distance | Walls, doors, furniture, trees | A distance for every pixel, taken from the scene model, otherwise from tracked points. With very few points, one distance per frame |
 | Mask layers, always in front | People, moving things | Covers everything |
 | Estimated depth | Many surfaces at once | Soft, imprecise edges |
-| Occluder geometry | Flat walls at an angle, shadows | One flat shape per layer; turn on *Render* for it, or model your own and press *Use selection as occluder* |
+| Occluder geometry | Masks without compositing, shadows | The shape of the object from the scene model, or a flat one without it. Hidden until you turn it on; or model your own and press *Use selection as occluder* |
 
 `examples/make_demo_scene.py` builds a complete shot from the example.
 

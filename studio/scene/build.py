@@ -105,17 +105,25 @@ def build(info: dict, pts, solve: Solve, alignment: np.ndarray, folder: Path, pr
             del net
             stereo.measure_all(views, guides, xyz, ctx)
         # --- names -----------------------------------------------------------
-        labels, skies, parts = [], [None] * len(views), []
+        shares, skies, parts = [], [None] * len(views), []
         if is_installed("upernet-convnext-tiny"):
             with ctx.stage("Recognizing objects"):
-                name = objects.Labeller()
-                for i, v in enumerate(views):
+                name = objects.Labeller(1 if preset == "preview" else 3, 2 if preset == "high" else 1)
+
+                def look(v: View):
                     ctx.check()
-                    a, sky, p = name(v.rgb)
-                    labels.append(a), parts.append(p)
-                    skies[i] = cv2.resize(sky.astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST) > 0
-                    ctx.progress((i + 1) / len(views), f"View {i + 1} of {len(views)}")
+                    full = cv2.imdecode(np.fromfile(tmp / "stills" / f"{v.frame:06d}.jpg", np.uint8), cv2.IMREAD_COLOR)
+                    return name(cv2.cvtColor(full, cv2.COLOR_BGR2RGB))
+
+                with ThreadPoolExecutor(4) as ex:
+                    for i, (a, sky, p) in enumerate(ex.map(look, views)):
+                        shares.append(a), parts.append(p)
+                        skies[i] = cv2.resize(sky.astype(np.uint8), (W, H), interpolation=cv2.INTER_NEAREST) > 0
+                        ctx.progress((i + 1) / len(views), f"View {i + 1} of {len(views)}")
                 del name
+            with ctx.stage("Leaving out what moves"):
+                moving = objects.find_passing(views, shares)
+                ctx.log(f"{moving} moving things were left out")
         else:
             ctx.warn("no_names", "Objects were not recognized, because the model for it is not installed.", "Download it in System and build the scene again.")
         # --- surface ---------------------------------------------------------
@@ -124,6 +132,9 @@ def build(info: dict, pts, solve: Solve, alignment: np.ndarray, folder: Path, pr
             far = 2.2 * middle
             voxel = middle / views[0].k[0, 0] * size
             good = [fuse.usable(v, far, s) for v, s in zip(views, skies)]
+            for g, v in zip(good, views):
+                if v.passing is not None:
+                    g &= ~v.passing
             keys, sdf, weight = fuse.distance_field(views, good, voxel, ctx)
             ctx.check()
             vert, faces = fuse.surface(keys, sdf, weight, voxel)
@@ -134,8 +145,8 @@ def build(info: dict, pts, solve: Solve, alignment: np.ndarray, folder: Path, pr
         with ctx.stage("Separating objects"):
             n, area = fuse.normals(vert, faces)
             around = np.bincount(faces.ravel(), np.repeat(area / 3, 3), len(vert))
-            if labels:
-                votes = objects.vote(vert, views, labels)
+            if shares:
+                votes = objects.vote(vert, views, shares)
                 things = objects.separate(vert, fuse.edges_of(faces), votes, around, voxel, views, parts)
             else:
                 things = [objects.Thing("scene", np.arange(len(vert)), 1.0)]
@@ -167,18 +178,40 @@ def build(info: dict, pts, solve: Solve, alignment: np.ndarray, folder: Path, pr
     return {k: v for k, v in meta.items() if k not in ("objects", "alignment", "views")} | {"count": len(entries)}
 
 
+def _usual_color(p: np.ndarray, views: list[View]) -> np.ndarray:
+    """The color each place has in the middle of all views that show it."""
+    for v in views:
+        v.soft = cv2.GaussianBlur(v.rgb, (0, 0), 2.0)
+    out = np.zeros((len(p), 3), np.float32)
+    step = 200_000
+    for a in range(0, len(p), step):
+        q = p[a:a + step]
+        c = np.full((len(q), len(views), 3), np.nan, np.float32)
+        for i, v in enumerate(views):
+            j, x, y, _ = objects.see(v, q, 0.02)
+            c[j, i] = v.soft[y.astype(int), x.astype(int)]
+        c = np.sort(c, axis=1)  # not a number comes last
+        n = np.isfinite(c[..., 0]).sum(1)
+        out[a:a + step] = np.nan_to_num(c[np.arange(len(q)), np.maximum(n - 1, 0) // 2])
+    return out
+
+
 def _texture(vert: np.ndarray, faces: np.ndarray, n: np.ndarray, views: list[View]):
     """For every triangle the view that shows it largest and most squarely, its place in that picture, and a color per vertex."""
     mid = vert[faces].mean(1)
     best = np.zeros(len(faces), np.float32)
     still = np.full(len(faces), -1, np.int16)
     color, amount = np.zeros((len(vert), 3), np.float32), np.zeros(len(vert), np.float32)
+    usual = _usual_color(mid, views)
     for i, v in enumerate(views):
         j, x, y, z = objects.see(v, mid, 0.02)
         to = v.eye.astype(np.float32) - mid[j]
         to /= np.linalg.norm(to, axis=1, keepdims=True)
         edge = np.minimum(np.minimum(x, W - x) / W, np.minimum(y, H - y) / H)
         s = np.maximum(np.einsum("ij,ij->i", n[j], to), 0.02) / z**2 * np.minimum(1, edge / 0.04)
+        # A picture in which this place looks unlike it usually does shows something passing by, or a reflection.
+        odd = np.abs(v.soft[y.astype(int), x.astype(int)].astype(np.float32) - usual[j]).max(1)
+        s *= np.where(odd > 45, 0.05, 1.0)
         m = s > best[j]
         best[j[m]], still[j[m]] = s[m], i
         j, x, y, z = objects.see(v, vert, 0.02)

@@ -38,7 +38,7 @@ To run from source instead, see [Installation](docs/installation.md).
 
 ## Blender add-on
 
-In the studio, open **Export** and press **Install add-on in Blender**. Or download `vfx_tracking_studio-0.3.0.zip` from the release and use
+In the studio, open **Export** and press **Install add-on in Blender**. Or download `vfx_tracking_studio-0.3.1.zip` from the release and use
 Edit, Preferences, Add-ons, **Install from Disk**. It needs Blender 4.2 or later.
 
 ## Tutorial
@@ -60,7 +60,7 @@ Try it without footage: `examples/courtyard/scene/scene.json` in this repository
 
 ## How fast is it?
 
-A 92 second 4K clip (2,755 frames) on a laptop with an RTX 5080: camera solve about 70 to 90 s, a mask through the whole clip 68 s, depth 79 s, a 3D model with 247 separate
+A 92 second 4K clip (2,755 frames) on a laptop with an RTX 5080: camera solve about 70 to 90 s, a mask through the whole clip 68 s, depth 79 s, a 3D model with about 280 separate
 objects 3 min. On the Intel graphics of the same laptop, one mask takes about 0.2 s per frame. More in the [verification report](docs/verification.md).
 
 ## How accurate is it?

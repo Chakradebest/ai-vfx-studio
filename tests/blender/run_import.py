@@ -35,6 +35,14 @@ try:
     res["import"] = list(bpy.ops.vfxts.import_project(filepath=scene_json))
     man, root = exchange.load(scene_json)
     res["verify"] = importer.verify(sc, man, root)
+    tree = lambda: sc.compositing_node_group if hasattr(sc, "compositing_node_group") else sc.node_tree
+    names = lambda: [n.name for n in tree().nodes]
+    res["sheet_hidden"] = all(o.hide_viewport and o.hide_render for o in bpy.data.objects if ":occluder:" in str(o.get("vfxts", "")))
+    res["distances"] = any(n.startswith("VFXTS Distances") for n in names())
+    plain = any("Scene depth" in n for n in names())
+    sc.vfxts.use_depth = True
+    res["depth_nodes"] = [plain, any("Scene depth" in n for n in names())]
+    sc.vfxts.use_depth = False
     mine = bpy.data.objects.new("My object", None)
     sc.collection.objects.link(mine)
     count = lambda: {k: len(getattr(bpy.data, k)) for k in ("objects", "collections", "cameras", "movieclips", "images", "meshes", "actions")}
@@ -102,9 +110,9 @@ try:
         # geometry occluder instead of the mask
         place(1.5)
         sc.vfxts.layers[0].mode = "OFF"
-        occ.hide_render = False
+        occ.hide_render = occ.hide_viewport = False
         areas["behind_geometry"] = int(green(shot("behind_geometry", frame)).sum())
-        occ.hide_render = True
+        occ.hide_render = occ.hide_viewport = True
         if man["depth"]:
             sc.vfxts.use_depth = True
             areas["behind_depth"] = int(green(shot("behind_depth", frame)).sum())

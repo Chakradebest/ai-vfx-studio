@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,7 +14,7 @@ from studio.ai.models import is_installed, model_path
 from studio.ai.runtime import Graph, trusted
 from studio.scene.stereo import H, View, W
 
-LW, LH = 512, 288  # size of a label picture
+LW, LH = 768, 432  # size of a label picture
 NAMES: list[str] = json.loads((Path(__file__).parent / "kinds.json").read_text(encoding="utf-8"))
 
 # The model knows 150 kinds. These belong together in a scene model; the rest keep their own name.
@@ -28,6 +29,7 @@ SAME = {"building": ("building", "house", "skyscraper", "hovel", "tower", "windo
 OUTDOORS = {"wall": "building"}  # seen from outside, a wall is part of a building
 INDOORS = {"building": "wall"}
 SPREAD = {"road", "pavement", "ground", "grass", "water", "floor", "ceiling", "rug", "hill"}  # one object each, however many pieces
+MOBILE = ("car", "truck", "person", "boat", "animal", "bicycle", "airplane", "ship")  # can move, so it is checked whether it does
 SKY = NAMES.index("sky")
 
 GROUPS = sorted({*SAME, *(n for n in NAMES if not any(n in v for v in SAME.values()))})
@@ -42,40 +44,113 @@ class Thing:
 
 
 class Labeller:
-    """Names every pixel of a view, with outlines from the mask model when it is there."""
+    """Names every pixel of a view, with outlines from the mask model when it is there.
 
-    def __init__(self):
+    The recognition model looks at 896 x 512 pixels. The whole picture at that size shows what large surfaces are, such as a flat roof.
+    Small things, such as houses in the distance and cars, are only recognized on enlarged parts of it. So both are combined.
+    """
+
+    def __init__(self, parts: int = 3, patient: int = 1):
         f = model_path("upernet-convnext-tiny") / "kinds.onnx"
         x = np.random.default_rng(0).integers(0, 255, (1, 512, 896, 3), np.uint8)
         self.g: Graph = trusted("upernet-convnext-tiny/kinds", f, None, {"picture": x})
+        self.busy = threading.Lock()  # the graphics card does one thing at a time; the rest runs beside it
+        self.parts = parts if self.g.gpu else patient  # every part takes about a second on a processor
         self.sam = None
         if is_installed("edgetam"):
             from studio.segmentation.sam import SamEngine
             self.sam = SamEngine("edgetam")
 
-    def __call__(self, rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        """(group per pixel, sky, regions with a clean outline) at LH x LW."""
-        p = self.g(picture=cv2.resize(rgb, (896, 512), interpolation=cv2.INTER_AREA)[None])["kinds"][0]  # (150, 128, 224)
+    def _shares(self, rgb: np.ndarray) -> np.ndarray:
+        how = cv2.INTER_AREA if rgb.shape[1] > 896 else cv2.INTER_CUBIC
+        x = cv2.resize(rgb, (896, 512), interpolation=how)[None]
+        with self.busy:
+            p = self.g(picture=x)["kinds"][0]  # (150, 128, 224)
         share = np.zeros((len(GROUPS), *p.shape[1:]), np.float32)
         np.add.at(share, TO_GROUP, p)
-        up = np.stack([cv2.resize(s, (LW, LH), interpolation=cv2.INTER_LINEAR) for s in share])
-        lab = up.argmax(0)
+        return share
+
+    def shares(self, rgb: np.ndarray) -> np.ndarray:
+        """How likely every pixel belongs to every group, (groups, LH, LW)."""
+        whole = np.stack([cv2.resize(s, (LW, LH), interpolation=cv2.INTER_LINEAR) for s in self._shares(rgb)])
+        n = self.parts
+        if n < 2:
+            return whole
+        h, w = rgb.shape[:2]
+        tw, th = 2 * w // (n + 1), 2 * h // (n + 1)  # neighbours overlap by half
+        near, weight = np.zeros_like(whole), np.zeros((LH, LW), np.float32)
+        for a in range(n):
+            for b in range(n):
+                x, y = b * (w - tw) // (n - 1), a * (h - th) // (n - 1)
+                s = self._shares(rgb[y:y + th, x:x + tw])
+                x0, x1, y0, y1 = x * LW // w, (x + tw) * LW // w, y * LH // h, (y + th) * LH // h
+                fade = (np.outer(np.hanning(y1 - y0 + 2)[1:-1], np.hanning(x1 - x0 + 2)[1:-1]) + 1e-3).astype(np.float32)
+                for k in np.flatnonzero(s.max((1, 2)) > 0.02):
+                    near[k, y0:y1, x0:x1] += cv2.resize(s[k], (x1 - x0, y1 - y0), interpolation=cv2.INTER_LINEAR) * fade
+                weight[y0:y1, x0:x1] += fade
+        near /= weight
+        out = 0.4 * whole + 0.6 * near
+        # What moves is small, and seen from afar the whole picture misses it.
+        m = [GROUPS.index(g) for g in MOBILE]
+        out[m] = np.maximum(out[m], 0.9 * near[m])
+        return out / out.sum(0)
+
+    def __call__(self, rgb: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """(share of every group per pixel, sky, regions with a clean outline) at LH x LW."""
+        up = self.shares(rgb)
         parts = []
         if self.sam:
-            # Regions with a clean outline take the kind most of their pixels have. Small ones last, because they lie on large ones.
-            found = self.sam.everything(rgb, (16, 12), least=0.0006, most=0.5, alike=0.7)
+            # Regions with a clean outline take the kinds their pixels have on average. Small ones last, because they lie on large ones.
+            with self.busy:
+                found = self.sam.everything(rgb, (16, 12), least=0.0006, most=0.5, alike=0.7)
+            some = np.flatnonzero(up.max((1, 2)) > 0.02)
+            raw = up[some]
             for m in sorted(found, key=lambda m: -m["on"].sum()):
                 on = cv2.resize(m["mask"], (LW, LH), interpolation=cv2.INTER_LINEAR) > 0
-                if on.sum() < 12:
+                if on.sum() < 24:
                     continue
-                mean = up[:, on].mean(1)
+                mean = raw[:, on].mean(1)
                 k = int(mean.argmax())
                 if mean[k] > 0.45:
-                    lab[on] = k
-                    if GROUPS[k] not in SPREAD:
+                    y, x = np.nonzero(on)
+                    up[some[:, None], y, x] = 0.3 * raw[:, y, x] + 0.7 * mean[:, None]
+                    if GROUPS[some[k]] not in SPREAD:
                         parts.append(on)
-        sky = cv2.dilate((lab == TO_GROUP[SKY]).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
-        return lab.astype(np.int16), sky, np.array(parts, bool).reshape(-1, LH, LW)
+        sky = cv2.dilate((up.argmax(0) == TO_GROUP[SKY]).astype(np.uint8), np.ones((3, 3), np.uint8)) > 0
+        return up.astype(np.float16), sky, np.array(parts, bool).reshape(-1, LH, LW)
+
+
+def find_passing(views: list[View], shares: list[np.ndarray]) -> int:
+    """Marks what moves. A parked car is a car in every view that shows its place; a driving one leaves an empty road behind.
+
+    Sets View.passing and returns how many such things were found.
+    """
+    kinds = [GROUPS.index(g) for g in MOBILE]
+    sure = [cv2.resize(s[kinds].astype(np.float32).sum(0), (W, H), interpolation=cv2.INTER_LINEAR) for s in shares]
+    around = [cv2.dilate(s, np.ones((9, 9), np.uint8)) for s in sure]  # a little slack for errors of distance
+    count = 0
+    for i, v in enumerate(views):
+        n, lab, stats, _ = cv2.connectedComponentsWithStats((sure[i] > 0.35).astype(np.uint8), connectivity=8)
+        v.passing = np.zeros((H, W), bool)
+        if n < 2:
+            continue
+        ys, xs = np.nonzero(lab)
+        of = lab[ys, xs]
+        p = v.points()[ys, xs]
+        seen, same = np.zeros(n), np.zeros(n)
+        for j, o in enumerate(views):
+            if j == i:
+                continue
+            k, x, y, _ = see(o, p, 0.04)
+            num = np.bincount(of[k], minlength=n)
+            there = num > 0.3 * stats[:, cv2.CC_STAT_AREA]
+            seen += there
+            same += there * np.bincount(of[k], around[j][y.astype(int), x.astype(int)] > 0.3, n) / np.maximum(num, 1)
+        gone = same < 0.5 * np.maximum(seen, 1)
+        gone[0] = False
+        count += int(gone.sum())
+        v.passing = cv2.dilate(gone[lab].astype(np.uint8), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (11, 11))) > 0
+    return count
 
 
 def see(v: View, p: np.ndarray, near: float = 0.02) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
@@ -84,16 +159,19 @@ def see(v: View, p: np.ndarray, near: float = 0.02) -> tuple[np.ndarray, np.ndar
     j = np.flatnonzero((z > 1e-6) & (uv[:, 0] >= 0) & (uv[:, 1] >= 0) & (uv[:, 0] < W) & (uv[:, 1] < H))
     x, y = uv[j, 0].astype(np.int32), uv[j, 1].astype(np.int32)
     m = np.abs(v.depth[y, x] / z[j] - 1) < near
+    if v.passing is not None:  # the surface behind a passing car is hidden, not seen
+        m &= ~v.passing[y, x]
     return j[m], uv[j[m], 0], uv[j[m], 1], z[j[m]]
 
 
-def vote(vert: np.ndarray, views: list[View], labels: list[np.ndarray]) -> np.ndarray:
+def vote(vert: np.ndarray, views: list[View], shares: list[np.ndarray]) -> np.ndarray:
     """Weight of every group at every vertex."""
     out = np.zeros((len(vert), len(GROUPS)), np.float32)
-    for v, lab in zip(views, labels):
+    for v, s in zip(views, shares):
         j, x, y, z = see(v, vert, 0.03)
-        k = lab[(y * LH / H).astype(int), (x * LW / W).astype(int)]
-        out[j, k] += 1 / z  # nearer views see more
+        x, y = (x * LW / W).astype(int), (y * LH / H).astype(int)
+        for k in np.flatnonzero(s.max((1, 2)) > 0.05):
+            out[j, k] += s[k, y, x] / z  # nearer views see more
     return out
 
 
@@ -129,7 +207,7 @@ def _cut(vert: np.ndarray, edges: np.ndarray, lab: np.ndarray, area: np.ndarray,
         size = ps.reshape(len(ps), -1).sum(1)
         own = np.full(len(j), -1)
         for m in np.argsort(-size):
-            if size[m] > 60:
+            if size[m] > 60 * LW * LH / (512 * 288):
                 own[hit[m]] = m
         where[:] = -2
         where[j] = own
@@ -200,6 +278,37 @@ def _cut(vert: np.ndarray, edges: np.ndarray, lab: np.ndarray, area: np.ndarray,
     return same & (final[edges[:, 0]] == final[edges[:, 1]])
 
 
+def _roofs(vert: np.ndarray, edges: np.ndarray, lab: np.ndarray, area: np.ndarray, voxel: float) -> np.ndarray:
+    """From above a flat roof looks like a road or bare ground. But it lies high over its surroundings and borders on a building."""
+    n = len(vert)
+    k, comp = _components(edges, lab, n)
+    size = np.bincount(comp, area, k)
+    house = GROUPS.index("building")
+    a, b = comp[edges[:, 0]], comp[edges[:, 1]]
+    la, lb = lab[edges[:, 0]], lab[edges[:, 1]]
+    cut = a != b
+    rim = np.bincount(np.r_[a[cut], b[cut]], minlength=k)
+    beside = np.bincount(a[cut & (lb == house)], minlength=k) + np.bincount(b[cut & (la == house)], minlength=k)
+    kind = np.zeros(k, int)
+    kind[comp] = lab
+    ask = np.flatnonzero(np.isin(kind, [GROUPS.index(g) for g in SPREAD]) & (size > 20 * voxel * voxel) & (size < 0.05 * area.sum()) & (beside > 0.25 * rim))
+    order = np.argsort(comp, kind="stable")
+    start = np.searchsorted(comp[order], ask)
+    end = np.searchsorted(comp[order], ask, side="right")
+    out = lab.copy()
+    for s, e in zip(start, end):
+        j = order[s:e]
+        p = vert[j]
+        lo, hi = p[:, :2].min(0), p[:, :2].max(0)
+        wide = float((hi - lo).max())
+        more = 0.25 * wide + 12 * voxel
+        near = ((vert[:, :2] > lo - more) & (vert[:, :2] < hi + more)).all(1)
+        rise = float(np.median(p[:, 2]) - np.percentile(vert[near, 2], 4))
+        if rise > 5 * voxel and rise > 0.08 * wide:
+            out[j] = house
+    return out
+
+
 SMALL = {"car", "truck", "person", "boat", "bench", "sign", "pole", "lamp", "box", "animal", "bicycle", "flower", "book", "bottle", "vase"}
 
 
@@ -211,7 +320,8 @@ def separate(vert: np.ndarray, edges: np.ndarray, votes: np.ndarray, area: np.nd
     def much(*names: str) -> float:
         return sum(float(votes[:, GROUPS.index(g)].sum()) for g in names)
 
-    for a, b in (OUTDOORS if much("building", "road", "tree", "grass") > much("floor", "ceiling", "rug") else INDOORS).items():
+    outdoors = much("building", "road", "tree", "grass") > much("floor", "ceiling", "rug")
+    for a, b in (OUTDOORS if outdoors else INDOORS).items():
         votes[:, GROUPS.index(b)] += votes[:, GROUPS.index(a)]
         votes[:, GROUPS.index(a)] = 0
     votes[:, TO_GROUP[SKY]] = 0
@@ -226,6 +336,8 @@ def separate(vert: np.ndarray, edges: np.ndarray, votes: np.ndarray, area: np.nd
     lab = used[q.argmax(1)]
     whole = float(area.sum())
     crumb = 45 * voxel * voxel
+    if outdoors:
+        lab = _roofs(vert, edges, lab, area, voxel)
     for least, share in ((crumb, 0.0), (0.004 * whole, 0.62), (0.012 * whole, 0.8)):  # crumbs always, larger islands only when one neighbour surrounds them
         k, comp = _components(edges, lab, n)
         size = np.bincount(comp, area, k)
@@ -244,6 +356,12 @@ def separate(vert: np.ndarray, edges: np.ndarray, votes: np.ndarray, area: np.nd
         move = (size < least) & (best >= 0) & (amount >= share * total) & (size < 0.7 * np.where(best >= 0, size[best], 0))
         if share:  # a car stands on the road and is surrounded by it, and is still a car
             move &= ~np.isin(kind, [GROUPS.index(g) for g in GROUPS if g not in SPREAD and g not in ("tree", "bush", "building", "wall")])
+            # A house among trees is surrounded too. It only goes when the pictures themselves are not sure of it.
+            slot = np.full(len(GROUPS), -1)
+            slot[used] = np.arange(len(used))
+            own, other = p[np.arange(n), np.maximum(slot[lab], 0)], p[np.arange(n), np.maximum(slot[kind[best[comp]]], 0)]
+            lead = np.bincount(comp, (own - other) * area, k) / np.maximum(size, 1e-12)
+            move &= lead < 0.12
         lab = np.where(move, kind[best], kind)[comp]
     hold = _cut(vert, edges, lab, area, views, parts)
     from scipy.sparse.csgraph import connected_components
@@ -272,7 +390,9 @@ def separate(vert: np.ndarray, edges: np.ndarray, votes: np.ndarray, area: np.nd
     if len(lost) and len(things):
         from scipy.spatial import cKDTree
         have = np.flatnonzero(of >= 0)
-        of[lost] = of[have[cKDTree(vert[have]).query(vert[lost])[1]]]
+        away, near = cKDTree(vert[have]).query(vert[lost])
+        of[lost] = of[have[near]]
+        of[lost[away > 4 * voxel]] = int(np.argmax([area[t.verts].sum() for t in things]))  # a loose scrap must not deform a small object
         things = [Thing(t.kind, np.flatnonzero(of == i), t.sure) for i, t in enumerate(things)]
     return sorted(things, key=lambda t: -area[t.verts].sum())
 

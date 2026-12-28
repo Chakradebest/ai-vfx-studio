@@ -30,17 +30,23 @@ STEPS = (
 BLENDER = ("1. Press the button below once, and again after every update of this app. Close Blender first.\n"
            "2. Open Blender, move the mouse over the 3D view and press N. Open the VFX Studio tab.\n"
            "3. Press Import project and choose scene.json from your export folder.\n"
-           "4. Press Numpad 0 to look through the solved camera.\n"
+           "4. You now look through the solved camera, and masks already hide your objects where they should. Numpad 0 leaves this camera and returns to it.\n"
            "5. Add an object with Shift+A. Press Place on footage in the VFX Studio tab and click the spot where it should stand.\n"
            "6. Press Add shadow on the ground, and turn your light until the shadows match.\n"
            "7. Press Space to play and F12 to render a frame. Ctrl+F12 renders the whole shot.")
+MASKS = ("Under Occlusion, Show masks in the view turns the live masks on and off. With it, the 3D view looks like the finished render. Blender's normal gray view never shows masks.\n"
+         "By distance hides only what is behind the masked object, measured at every pixel. Build the scene before you export for the most exact result.\n"
+         "Playback is slow? Turn the live masks off while you animate. The render always uses them.\n"
+         "The hidden Occluder object has the shape of the masked thing. You only need it for masks without compositing: turn on its eye and its camera in the outliner.")
 SCENE = ("Import the scene, in the same tab, brings in the 3D model: one mesh for every building, tree, piece of furniture and so on, with the picture of your video on it.\n"
          "In renders: Visible shows it. Hides what is behind it and Catches shadows keep it invisible, but let your objects interact with the real place.\n"
          "Lit by my lamps: off, the scene looks as filmed. On, your lamps light it, for example for a night version.\n"
          "Place on footage is more exact once the scene is there, because objects then stand on the real surface.")
 SCENE_TIPS = ("Move around the place while filming. What the camera never saw cannot be built; such ground is filled in and named Filled ground.\n"
               "Names are a first guess of the AI. Rename an object with a double-click. Join parts that belong together: hold Ctrl, choose them, press Join.\n"
-              "Moving cars and people do not become part of the model.\n"
+              "Without a graphics card, choose Detailed for better names. It takes longer.\n"
+              "Cars and people that move are recognized and left out, also from the picture on the model. Parked cars stay.\n"
+              "A scene from an older version has wrong names or cars on the road? Press Build scene again.\n"
               "Real sizes: under Ground, origin and size, pick two points and enter their distance. Drone clips with a flight record get their real size by themselves.")
 PROBLEMS = (
     ("Poor solve", "Set Quality to High and solve again. In Tracking, press R and draw around moving cars or people so they are ignored."),
@@ -49,6 +55,7 @@ PROBLEMS = (
      "If it still slides, look for red bars in the Tracking timeline: those frames are uncertain."),
     ("No floor was found", "The ground in Blender is then a guess. In Scene, open Ground, origin and size, pick three points on the ground and press Set as ground, or always use Place on footage."),
     ("The mask loses the object", "Go to that frame, correct it with the brush or a click, and propagate again. Your corrections always win."),
+    ("Masks do not work in Blender's 3D view", "In the VFX Studio tab, under Occlusion, press Show masks in the view. Update the add-on first, with the button above, and import the project again."),
     ("A mask covers the wrong thing", "In Masking, change Order under Depth order. In Blender, change the layer's distance under Occlusion."),
     ("Masks or depth are slow", "Open System. It says whether AI runs on your graphics card. After a driver update, press Check the graphics card again. "
      "On a small laptop choose the Preview quality, and Every second frame for masks."),
@@ -276,6 +283,8 @@ class HelpPage(Panel):
                  row(self.b_addon, button("Show the add-on file", lambda: win.export._addon(), icon="package-open"), None),
                  label("The button uses your newest Blender, 4.2 or later. For another one, choose Edit, Preferences, Add-ons, Install from Disk in Blender, "
                        "and pick the file that Show the add-on file opens.", "hint", wrap=True))
+        self.section("Masks in Blender")
+        self.add(label(MASKS, "label", wrap=True))
         self.section("The reconstructed scene in Blender")
         self.add(label(SCENE, "label", wrap=True))
         self.section("Good to know about scenes")

@@ -128,7 +128,20 @@ assumption of 30 m made everything 1.8 times too small.
 
 **Lens from the picture.** 3 to 6% off on three realistic clips, up to 50% off on abstract generated rooms. It is therefore only a hint and never overrides the solve.
 
-**Not measured:** how often names are right. In the courtyard example a wooden crate was called a cushion. AMD graphics cards, Macs with a screen, and graphics cards on Linux.
+**Names** (0.2.1). 64 places on five frames of the drone clip were marked by hand as building or tree before the results were scored: 0.2.0 named 46 right, 0.2.1 names 57 right.
+One clip is no proof for others.
+
+**Moving cars** (0.2.1). In the twelve views that were looked at, every car driving on the road was left out and the parked ones stayed. Seen from above, no car is left on the road; in 0.2.0 there were about ten.
+
+**Masks in Blender** (0.2.1), on the drone clip, a building of 34 by 30 m:
+
+| Check | 0.2.0 | 0.2.1 |
+|---|---|---|
+| Outline in the render against the mask, 3 frames | 99.7 to 99.8% | 99.8 to 99.9% |
+| Objects standing on the roof that stay visible, 225 places on 56 frames | 57% | 95% |
+| Blender's 3D view after an import | no masks | as the render |
+
+**Not measured:** AMD graphics cards, Macs with a screen, and graphics cards on Linux.
 
 ## Blender 5.0.1 and 4.2.16
 

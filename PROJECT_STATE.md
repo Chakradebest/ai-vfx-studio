@@ -1,6 +1,6 @@
 # Project state
 
-**Phase:** released, 0.2.0. All nine phases implemented, plus scene reconstruction and a light edition. Public at github.com/Chakradebest/ai-vfx-studio.
+**Phase:** released, 0.2.1. All nine phases implemented, plus scene reconstruction and a light edition. Public at github.com/Chakradebest/ai-vfx-studio.
 
 **Architecture:** Qt window + one worker process + Blender add-on, exchanging files. See `docs/architecture/overview.md`.
 
@@ -12,7 +12,7 @@ alignment, masks (EdgeTAM, SAM 2.1 and without AI), depth, scene model with name
 **Known limitations**
 - Real footage tested: seven handheld shots at 640 × 480 and one 4K drone flight. Phones and action cameras are untested.
 - No loop closure.
-- One distance per mask layer and frame.
+- Masks of objects without a scene model and with few tracked points use one distance per frame.
 - Optical flow runs on the CPU by choice (measured); bundle adjustment runs on the CPU (pycolmap for Windows has no CUDA).
 - AMD GPUs and Linux GPUs untested. AI was tested on one Intel and one NVIDIA GPU. Macs tested only as virtual machines at GitHub.
 - Names of scene objects are guesses. Moving things are not part of the scene model.

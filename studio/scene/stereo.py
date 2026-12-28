@@ -32,6 +32,8 @@ class View:
     depth: np.ndarray | None = None
     measured: np.ndarray | None = None  # where the distance was measured and confirmed by other views
     others: list[int] = field(default_factory=list)
+    soft: np.ndarray | None = None  # the picture without fine detail
+    passing: np.ndarray | None = None  # things that move, such as driving cars; they are no part of the scene
 
     @property
     def eye(self) -> np.ndarray:

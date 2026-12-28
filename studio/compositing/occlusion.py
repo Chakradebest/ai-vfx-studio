@@ -40,19 +40,16 @@ def layer_points(solve: Solve, files: MaskFiles, layer: MaskLayer, info: dict, m
     return np.flatnonzero((hit >= 1) & (hit > 0.6 * seen))
 
 
-def surface_points(solve: Solve, files: MaskFiles, layer: MaskLayer, info: dict, vertices: np.ndarray, max_frames: int = 12) -> np.ndarray:
-    """Points of the reconstructed scene, in solver units, that a mask covers. For objects with too few tracked points of their own."""
+def on_surface(solve: Solve, files: MaskFiles, layer: MaskLayer, info: dict, vertices: np.ndarray, max_frames: int = 12) -> np.ndarray:
+    """For every vertex of the reconstructed scene, in solver units, whether the mask covers it."""
     fr = [f for f in files.frames() if solve.frames[0] <= f <= solve.frames[-1] and solve.status[solve.index(f)] != UNSOLVED]
-    if not fr:
-        return np.zeros((0, 3))
-    v = vertices[np.random.default_rng(0).permutation(len(vertices))[:80_000]]
-    hit, seen = np.zeros(len(v), int), np.zeros(len(v), int)
-    for f in [fr[i] for i in np.unique(np.linspace(0, len(fr) - 1, max_frames).astype(int))]:
+    hit, seen = np.zeros(len(vertices), int), np.zeros(len(vertices), int)
+    for f in [fr[i] for i in np.unique(np.linspace(0, len(fr) - 1, max_frames).astype(int))] if fr else []:
         m = files.read(f)
         if m is None or not (m > 127).any():
             continue
         i = solve.index(f)
-        c = v @ solve.r[i].T + solve.t[i]
+        c = vertices @ solve.r[i].T + solve.t[i]
         uv = np.nan_to_num(solve.intrinsics(i).project_camera(c), nan=-1.0)
         j = np.flatnonzero((c[:, 2] > 0) & (uv >= 0).all(1) & (uv[:, 0] < info["width"]) & (uv[:, 1] < info["height"]))
         near = np.full((90, 160), 1e30, np.float32)  # a coarse picture of the nearest distances says what is hidden
@@ -62,7 +59,50 @@ def surface_points(solve: Solve, files: MaskFiles, layer: MaskLayer, info: dict,
         j = j[c[j, 2] < 1.05 * near[q[:, 1], q[:, 0]]]
         seen[j] += 1
         hit[j[_inside(m, uv[j], info, layer)]] += 1
-    return v[(hit >= 1) & (hit > 0.6 * seen)]
+    return (hit >= 1) & (hit > 0.6 * seen)
+
+
+def surface_points(solve: Solve, files: MaskFiles, layer: MaskLayer, info: dict, vertices: np.ndarray) -> np.ndarray:
+    """Points of the reconstructed scene, in solver units, that a mask covers. For objects with too few tracked points of their own."""
+    return vertices[on_surface(solve, files, layer, info, vertices)]
+
+
+def distance_map(points: np.ndarray, r: np.ndarray, t: np.ndarray, k, spacing: float, size: tuple[int, int]) -> np.ndarray | None:
+    """How far away an object is at every pixel, seen without lens distortion. None when it is not in the picture.
+
+    A building is much nearer at one corner than at the other, so one distance for all of it sorts objects beside it wrongly.
+    points lie on its surface, about spacing apart. Between and around them the distance is filled smoothly.
+    """
+    w, h = size
+    c = points @ r.T + t
+    c = c[c[:, 2] > 1e-6]
+    x, y = (k.fx * c[:, 0] / c[:, 2] + k.cx) * w / k.width, (k.fy * c[:, 1] / c[:, 2] + k.cy) * h / k.height
+    on = (x >= 0) & (y >= 0) & (x < w) & (y < h)
+    if on.sum() < 5:
+        return None
+    x, y, z = x[on].astype(int), y[on].astype(int), c[on, 2].astype(np.float32)
+    nearest = np.full((h, w), 1e30, np.float32)
+    np.minimum.at(nearest, (y, x), z)
+    # The far side of the object shows through between the points of the near side. It is dropped.
+    gap = spacing * k.fx / k.width * w / float(np.percentile(z, 10))
+    n = 2 * int(np.clip(np.ceil(gap), 1, 20)) + 1
+    front = cv2.erode(nearest, cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (n, n)))
+    known = (nearest < 1e29) & (nearest < 1.04 * front + spacing)
+    inv = np.where(known, 1 / nearest, 0).astype(np.float32)
+    weight = known.astype(np.float32)
+    levels = [(inv, weight)]
+    while min(levels[-1][0].shape) > 2:
+        a, b = levels[-1]
+        to = ((a.shape[1] + 1) // 2, (a.shape[0] + 1) // 2)
+        levels.append((cv2.resize(a, to, interpolation=cv2.INTER_AREA), cv2.resize(b, to, interpolation=cv2.INTER_AREA)))
+    a, b = levels.pop()
+    out = np.full(a.shape, a.sum() / max(b.sum(), 1e-9), np.float32)
+    out = np.where(b > 0, a / np.maximum(b, 1e-9), out)
+    for a, b in reversed(levels):
+        up = cv2.resize(out, (a.shape[1], a.shape[0]), interpolation=cv2.INTER_LINEAR)
+        s = np.minimum(1, b * 4)
+        out = up * (1 - s) + a / np.maximum(b, 1e-9) * s
+    return 1 / np.maximum(out, 1e-9)
 
 
 def layer_distance(solve: Solve, idx: np.ndarray, layer: MaskLayer, surface: np.ndarray | None = None) -> dict | None:

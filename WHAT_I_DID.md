@@ -5,7 +5,7 @@
 ## What you have now
 
 A working Windows application that turns a video into a 3D scene for Blender, plus the Blender add-on that imports it.
-Start it with **Start VFX Studio.cmd**. The add-on is `dist/vfx_tracking_studio-0.3.0.zip`.
+Start it with **Start VFX Studio.cmd**. The add-on is `dist/vfx_tracking_studio-0.3.1.zip`.
 
 ## What I did, in order
 
@@ -92,3 +92,10 @@ I created a Git repository here, but committed nothing.
 4. **A new window** without glass. Themes now really change it: before, the footage colored the window and hid them.
 5. **VFX Studio Light** for small laptops, on all three systems.
 6. A longer tutorial with chapters, and a new Help page.
+
+## Sixth round: masks in Blender, better names
+
+1. **Masks in Blender.** The files were right, but Blender's 3D view did not show masks, and a flat stand-in cut objects with straight lines. The view now shows
+   the masks right after an import, and a mask has its own distance at every pixel instead of one for the whole object.
+2. **Names.** Pictures are now also recognized in enlarged parts, and a house between trees is no longer dissolved into them.
+3. **Moving cars** are found by comparing views, and left out of the model and its picture.

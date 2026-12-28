@@ -31,6 +31,16 @@ def _sync(self, context):
     compositor.sync(self.id_data)
 
 
+def _depth(self, context):
+    scene = self.id_data
+    if compositor.exists(scene):
+        try:
+            man, root = exchange.load(bpy.path.abspath(self.path))
+            compositor.build(scene, man, root)
+        except (exchange.ManifestError, OSError):
+            compositor.sync(scene)
+
+
 class VFXTS_Layer(bpy.types.PropertyGroup):
     layer_id: StringProperty()
     has_distance: BoolProperty()
@@ -47,7 +57,7 @@ class VFXTS_State(bpy.types.PropertyGroup):
     path: StringProperty(name="Scene", subtype="FILE_PATH")
     layers: CollectionProperty(type=VFXTS_Layer)
     active_layer: IntProperty()
-    use_depth: BoolProperty(name="Use estimated depth", update=_sync,
+    use_depth: BoolProperty(name="Use estimated depth", update=_depth,
                             description="Also hide 3D objects behind surfaces found by AI depth. Approximate")
     depth_tolerance: FloatProperty(name="Tolerance", default=0.03, min=0, soft_max=0.3, subtype="FACTOR", update=_sync,
                                    description="How much farther than the real surface an object must be before it is hidden")
@@ -56,6 +66,7 @@ class VFXTS_State(bpy.types.PropertyGroup):
                                description="Sets the view transform to Standard so the footage looks as it was filmed")
     summary: StringProperty()
     floor: BoolProperty(default=True)
+    has_model: BoolProperty()
     verified: StringProperty()
     model_mode: EnumProperty(name="In renders", update=_model, default="OFF", items=[
         ("MODEL", "Visible", model.MODES["MODEL"]), ("HIDE_BEHIND", "Hides what is behind it", model.MODES["HIDE_BEHIND"]),
@@ -101,6 +112,7 @@ def run_import(scene, man, root, what):
         done.append("compositing")
     scene.vfxts.summary = man["project"]["name"]
     scene.vfxts.floor = importer.has_floor(man)
+    scene.vfxts.has_model = bool(man.get("model"))
     return done
 
 
@@ -127,6 +139,8 @@ class VFXTS_OT_import_project(bpy.types.Operator, ImportHelper):
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
         context.scene.vfxts.verified = "%.3f px average, %.3f px largest" % (r["mean"], r["max"])
+        if man.get("masks") and man.get("plate"):
+            live(context)
         self.report({"INFO"}, "Imported " + ", ".join(done))
         return {"FINISHED"}
 
@@ -205,9 +219,45 @@ class VFXTS_OT_holdout(bpy.types.Operator):
         obs = [o for o in context.selected_objects if o.type == "MESH"]
         for o in obs:
             o.is_holdout = True
-            o.hide_render = False
+            o.hide_render = o.hide_viewport = False
             o.display_type = "WIRE"
         self.report({"INFO"}, "%d object%s now hide what is behind them" % (len(obs), "" if len(obs) == 1 else "s"))
+        return {"FINISHED"}
+
+
+def _views(context):
+    return [a.spaces.active for w in context.window_manager.windows for a in w.screen.areas if a.type == "VIEW_3D"]
+
+
+def live(context, on=True):
+    """Show the finished picture in the 3D view: footage, objects and masks together. Blender's normal view knows nothing of masks."""
+    n = 0
+    for s in _views(context):
+        s.shading.use_compositor = "CAMERA" if on else "DISABLED"
+        if on:
+            s.shading.type = "MATERIAL"
+            s.region_3d.view_perspective = "CAMERA"
+            n += 1
+        elif s.shading.type in {"MATERIAL", "RENDERED"}:
+            s.shading.type = "SOLID"
+    for ob in context.scene.objects:  # the dots would be drawn over the footage
+        if str(ob.get(importer.TAG, "")).endswith(":points"):
+            ob.hide_set(on)
+    return n
+
+
+class VFXTS_OT_live(bpy.types.Operator):
+    """Show the masks in the 3D view, as in the finished render. Works through the solved camera"""
+    bl_idname = "vfxts.live_masks"
+    bl_label = "Show masks in the view"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path)
+
+    def execute(self, context):
+        on = not any(s.shading.use_compositor != "DISABLED" and s.shading.type in {"MATERIAL", "RENDERED"} for s in _views(context))
+        live(context, on)
         return {"FINISHED"}
 
 
@@ -331,7 +381,7 @@ class VFXTS_PT_model(bpy.types.Panel):
             col.label(text="%d objects" % n, icon="OUTLINER_COLLECTION")
             col.prop(st, "model_mode")
             col.prop(st, "model_lit")
-        else:
+        elif not st.has_model:
             col.label(text="Build it in the studio first, under Scene", icon="INFO")
 
 
@@ -390,6 +440,9 @@ class VFXTS_PT_occlusion(bpy.types.Panel):
     def draw(self, context):
         st, col = context.scene.vfxts, self.layout.column()
         col.operator("vfxts.import_part", icon="NODE_COMPOSITING", text="Create compositing setup").part = "COMPOSITE"
+        s = context.space_data.shading
+        on = s.use_compositor != "DISABLED" and s.type in {"MATERIAL", "RENDERED"}
+        col.operator("vfxts.live_masks", icon="HIDE_OFF" if on else "HIDE_ON", text="Masks are shown in the view" if on else "Show masks in the view", depress=on)
         col.prop(st, "match_colors")
         if len(st.layers):
             col.template_list("VFXTS_UL_layers", "", st, "layers", st, "active_layer", rows=3)
@@ -456,7 +509,7 @@ def _diagnostics(path):
     return _diag_cache[key]
 
 
-CLASSES = (VFXTS_Layer, VFXTS_State, VFXTS_OT_import_project, VFXTS_OT_import_part, VFXTS_OT_verify, VFXTS_OT_holdout, VFXTS_OT_place, VFXTS_OT_shadows,
+CLASSES = (VFXTS_Layer, VFXTS_State, VFXTS_OT_import_project, VFXTS_OT_import_part, VFXTS_OT_verify, VFXTS_OT_holdout, VFXTS_OT_live, VFXTS_OT_place, VFXTS_OT_shadows,
            VFXTS_UL_layers, VFXTS_PT_main, VFXTS_PT_place, VFXTS_PT_model, VFXTS_PT_parts, VFXTS_PT_occlusion, VFXTS_PT_diagnostics)
 
 

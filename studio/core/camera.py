@@ -100,7 +100,17 @@ class Intrinsics:
         z = pc[..., 2:3]
         with np.errstate(divide="ignore", invalid="ignore"):
             xy = np.where(z > 1e-9, pc[..., :2] / z, np.nan)
+        limit = self._fold()
+        if limit:
+            with np.errstate(invalid="ignore"):
+                xy = np.where((xy**2).sum(-1, keepdims=True) < limit, xy, np.nan)
         return self.normalized_to_pixel(self.distort_normalized(xy))
+
+    def _fold(self) -> float | None:
+        """Squared radius where the lens formula turns back. Farther out it would put points that are not in view into the picture."""
+        roots = np.roots([5 * self.k2, 3 * self.k1, 1.0]) if self.k2 else np.array([-1 / (3 * self.k1)]) if self.k1 else np.zeros(0)
+        real = [float(r.real) for r in roots if abs(r.imag) < 1e-12 and r.real > 0]
+        return min(real) if real else None
 
     def project(self, r_wc: np.ndarray, t_wc: np.ndarray, x: np.ndarray) -> np.ndarray:
         return self.project_camera(np.asarray(x) @ np.asarray(r_wc).T + t_wc)

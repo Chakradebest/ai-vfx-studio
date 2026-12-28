@@ -11,9 +11,10 @@ unchanged. A newer major version is refused with a message; older minor versions
 | `data/points.npz`, `.ply` | `xyz` in scene units, `rgb`, `confidence` 0–1, `error_px`, `track_length` |
 | `data/reference.npz` | `frame`, `xyz`, `uv`: pixels the camera must reproduce, computed from the solver pose |
 | `data/distance_<layer>.npy` | Distance of a mask layer along the viewing axis, per frame, in scene units |
-| `masks/<layer>/<frame>.png` | 8 bit gray, full resolution, 255 is the object |
+| `masks/<layer>/<frame>.png` | 8 bit gray, at most 1920 wide, 255 is the object |
+| `masks/<layer>/distance/<frame>.exr` | Optional, since 0.2.1, named in `distance_map`: distance of the object at every pixel, channel `Y`, 480 wide |
 | `depth/<frame>.exr` | Channel `Y`, half float, distance along the viewing axis in scene units |
-| `occluders/<layer>.npz` | `vertices` of one polygon in scene coordinates |
+| `occluders/<layer>.npz` | `vertices` in scene coordinates and `faces` (triangles). Without `faces` the vertices are one polygon |
 | `lens/undistort.exr`, `redistort.exr` | ST maps (R = x, G = y, origin bottom left), only when the lens distorts |
 | `plate/` | Footage without distortion, only when the original cannot be used |
 
