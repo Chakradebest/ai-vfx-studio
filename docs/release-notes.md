@@ -13,6 +13,7 @@ where everything stands. One click brings it to Blender.
 - On a laptop with an RTX 5080, a mask through 92 seconds of 4K takes 68 s, and depth 79 s.
 - Several masks can be propagated together in one pass. Outlines follow the picture's edges more closely.
 - The models come with the app. Nothing has to be downloaded.
+- When a graphics card stops decoding in the middle of a clip, the processor continues instead of the job failing.
 
 **New look**
 - A clear, compact window without glass effects. Pages are at the top, tools above the picture.

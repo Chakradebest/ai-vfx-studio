@@ -64,7 +64,9 @@ class FrameStream:
             self._proc.kill()
 
     # --- ffmpeg ------------------------------------------------------------
-    def _args(self, hw: str) -> list[str]:
+    def _args(self, hw: str, done: int = 0) -> list[str]:
+        """FFmpeg's command line. done frames were already delivered by another decoder."""
+        start = self.start + done * self.step
         w, h = self.size
         rot = self.info["rotation"]
         sw, sh = (h, w) if rot in (90, 270) else (w, h)
@@ -87,12 +89,12 @@ class FrameStream:
             vf.append(_ROT[rot])
         out = {"gray": "gray", "rgb24": "rgb24", "rgb48": "rgb48le", "yuv420p": "yuv420p"}[self.pix]
         vf.append(f"format={out}")
-        dt = float(np.median(np.diff(self.pts[self.start:self.start + 50]))) if len(self.pts) > self.start + 1 else 0.04
-        seek = self.pts[self.start] - self.info["start_time"] - 0.5 * dt
-        if self.start > 0 and seek > 0:
+        dt = float(np.median(np.diff(self.pts[start:start + 50]))) if len(self.pts) > start + 1 else 0.04
+        seek = self.pts[start] - self.info["start_time"] - 0.5 * dt
+        if start > 0 and seek > 0:
             a += ["-ss", f"{seek:.6f}"]
         a += ["-i", self.info["path"], "-map", f"0:{self.info['stream_index']}", "-an", "-sn", "-dn",
-              "-vf", ",".join(vf), "-fps_mode", "passthrough", "-frames:v", str(len(self)),
+              "-vf", ",".join(vf), "-fps_mode", "passthrough", "-frames:v", str(len(self) - done),
               "-f", "rawvideo", "-pix_fmt", out, "pipe:1"]
         return a
 
@@ -102,13 +104,13 @@ class FrameStream:
         ch, dtype = {"rgb24": (3, np.uint8), "rgb48": (3, np.uint16)}.get(self.pix, (1, np.uint8))
         nbytes = w * h * ch * dtype().itemsize
         shape = (h, w) if ch == 1 else (h, w, ch)
+        n = 0
         for hw in self._candidates:
             self.decoder = hw
-            self._proc = popen(self._args(hw), stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+            self._proc = popen(self._args(hw, n), stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
             err: list[bytes] = []
             t = threading.Thread(target=lambda p=self._proc, e=err: e.append(p.stderr.read()), daemon=True)
             t.start()
-            n = 0
             while not self._stop.is_set():
                 buf = bytearray(nbytes)
                 view, got = memoryview(buf), 0
@@ -127,8 +129,11 @@ class FrameStream:
             self._proc.wait()
             t.join(2)
             msg = b"".join(err).decode(errors="replace").strip()
+            missing = len(self) - n
+            if n and hw != "software" and missing > 0:  # a hardware decoder can stop in the middle; the rest is decoded without it
+                self.fallback_reason = msg[-300:] or f"stopped after {n} frames"
+                continue
             if n:
-                missing = len(self) - n
                 if missing > max(1, 0.002 * len(self)):
                     self._put(out, StudioError(
                         "decode_incomplete", f"Decoding stopped after {n} of {len(self)} frames.",

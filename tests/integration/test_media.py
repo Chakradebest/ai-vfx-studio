@@ -9,7 +9,7 @@ from studio.media.images import write_exr, write_png
 from studio.media.probe import probe
 from studio.media.scrub import FrameServer
 from studio.media.stream import FrameStream, fit_size
-from tests.fixtures.clips import media
+from tests.fixtures.clips import clip, media
 
 N = 48
 
@@ -138,3 +138,22 @@ def test_hardware_decoder_is_really_used(tmp_path):
 
 def test_fit_size():
     assert fit_size(3840, 2160, 1280) == (1280, 720) and fit_size(640, 360, 1280) == (640, 360) and fit_size(1080, 1920, 960) == (540, 960)
+
+
+def test_a_hardware_decoder_that_stops_is_replaced():
+    """Seen on a busy Mac: the decoder ended after 8 of 60 frames. The rest must come from the processor, without a gap or a repeat."""
+    path, _ = clip("walk", 60)
+    info, pts = media(path)
+    want = dict(FrameStream(info, pts, 3, 57, 2, (320, 180), "gray", "off"))
+    s = FrameStream(info, pts, 3, 57, 2, (320, 180), "gray", "off")
+    real = s._args
+
+    def breaks(hw, done=0):
+        a = real("software", done)
+        if hw == "weak":
+            a[a.index("-frames:v") + 1] = "8"
+        return a
+    s._args, s._candidates = breaks, ["weak", "software"]
+    got = list(s)
+    assert [f for f, _ in got] == list(want) and s.decoder == "software" and "8 frames" in s.fallback_reason
+    assert all(np.array_equal(i, want[f]) for f, i in got)
