@@ -110,6 +110,7 @@ def add():
     win, _, _, ui = view()
     places["place"] = [ui.x + ui.width * 0.45, win.height - (ui.y + ui.height - 159)]
     places["shadow"] = [ui.x + ui.width * 0.45, win.height - (ui.y + ui.height - 186)]
+    places["model"] = [ui.x + ui.width * 0.45, win.height - (ui.y + ui.height - 240)]
 
 
 def put():
@@ -142,13 +143,38 @@ def finish():
 
 
 def save():
-    with open(os.path.join(out, "places.json"), "w") as f:
-        json.dump(places, f)
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "shot.blend"))
 
 
+def scene():
+    win, area, region, _ = view()
+    with bpy.context.temp_override(window=win, area=area, region=region):
+        bpy.ops.vfxts.import_part(part="MODEL")
+    bpy.context.scene.vfxts.model_mode = "MODEL"
+    look(0)
+
+
+def look(k):
+    """Four ways to look at the reconstructed scene."""
+    from mathutils import Euler, Vector
+    _, area, _, _ = view()
+    s = area.spaces.active
+    s.shading.type, s.overlay.show_overlays = "MATERIAL", k == 0
+    r = s.region_3d
+    r.view_perspective = "PERSP"
+    r.view_location = Vector(((0, 1.5, 0.8), (0, 1.5, 0.6), (-1.5, 1.0, 0.5), (1.5, 1.5, 0.5))[k])
+    r.view_distance = (15, 13, 9, 8)[k]
+    r.view_rotation = Euler(((1.05, 0, 0), (0.75, 0, 0.6), (1.2, 0, -0.75), (1.32, 0, 0.45))[k]).to_quaternion()
+
+
+def notes():
+    with open(os.path.join(out, "places.json"), "w") as f:
+        json.dump(places, f)
+
+
 STEPS = [empty, first, panel, lambda: None, second, load, lambda: picture("3_imported"), camera, lambda: picture("4_camera"), add, lambda: None,
-         lambda: picture("5_added"), put, lambda: None, lambda: picture("6_placed"), finish, save]
+         lambda: picture("5_added"), put, lambda: None, lambda: picture("6_placed"), finish, save, scene, lambda: None, lambda: None, lambda: picture("7_model"),
+         *[f for k in (1, 2, 3) for f in (lambda k=k: look(k), lambda: None, lambda k=k: picture(f"8_model{k}"))], notes]
 
 
 def run():

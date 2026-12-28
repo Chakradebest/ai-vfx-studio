@@ -16,7 +16,15 @@ from bpy.props import (
 from bpy_extras import view3d_utils
 from bpy_extras.io_utils import ImportHelper
 
-from . import compositor, exchange, importer
+from . import compositor, exchange, importer, model
+
+
+def _model(self, context):
+    model.set_mode(context.scene, self.model_mode)
+
+
+def _lit(self, context):
+    model.set_lit(self.model_lit)
 
 
 def _sync(self, context):
@@ -49,6 +57,11 @@ class VFXTS_State(bpy.types.PropertyGroup):
     summary: StringProperty()
     floor: BoolProperty(default=True)
     verified: StringProperty()
+    model_mode: EnumProperty(name="In renders", update=_model, default="OFF", items=[
+        ("MODEL", "Visible", model.MODES["MODEL"]), ("HIDE_BEHIND", "Hides what is behind it", model.MODES["HIDE_BEHIND"]),
+        ("SHADOWS", "Catches shadows", model.MODES["SHADOWS"]), ("OFF", "Not rendered", model.MODES["OFF"])])
+    model_lit: BoolProperty(name="Lit by my lamps", update=_lit,
+                            description="Off: the scene looks as filmed. On: your lamps light it, for moving the sun or showing the scene at night")
 
 
 def _load(op, context):
@@ -60,7 +73,7 @@ def _load(op, context):
 
 
 def run_import(scene, man, root, what):
-    """what is a set of CAMERA, FOOTAGE, POINTS, MASKS, DEPTH, OCCLUDERS, COMPOSITE."""
+    """what is a set of CAMERA, FOOTAGE, POINTS, MASKS, DEPTH, OCCLUDERS, COMPOSITE, MODEL."""
     done = []
     if "CAMERA" in what:
         importer.import_camera(scene, man, root)
@@ -79,6 +92,10 @@ def run_import(scene, man, root, what):
         n = len(importer.import_occluders(scene, man, root))
         if n:
             done.append("%d occluder%s" % (n, "" if n == 1 else "s"))
+    if "MODEL" in what:
+        n = len(model.import_model(scene, man, root))
+        if n:
+            done.append("a scene of %d objects" % n)
     if "COMPOSITE" in what and man.get("plate"):
         compositor.build(scene, man, root)
         done.append("compositing")
@@ -119,7 +136,7 @@ class VFXTS_OT_import_part(bpy.types.Operator):
     bl_idname = "vfxts.import_part"
     bl_label = "Import part"
     bl_options = {"REGISTER", "UNDO"}
-    part: EnumProperty(items=[(k, k.title(), "") for k in sorted(ALL)] + [("ALL", "All", "")])
+    part: EnumProperty(items=[(k, k.title(), "") for k in sorted(ALL | {"MODEL"})] + [("ALL", "All", "")])
 
     @classmethod
     def poll(cls, context):
@@ -128,6 +145,7 @@ class VFXTS_OT_import_part(bpy.types.Operator):
     @classmethod
     def description(cls, context, p):
         return {"ALL": "Read the export again and update everything. Your own objects stay as they are",
+                "MODEL": "Bring in the reconstructed scene: one textured mesh for every building, tree, car and so on",
                 "COMPOSITE": "Create nodes that put rendered objects into the footage, behind the masked foreground",
                 }.get(p.part, "Import or refresh this part of the project")
 
@@ -136,7 +154,8 @@ class VFXTS_OT_import_part(bpy.types.Operator):
         if man is None:
             return {"CANCELLED"}
         try:
-            done = run_import(context.scene, man, root, ALL if self.part == "ALL" else {self.part})
+            whole = ALL | ({"MODEL"} if model.objects(context.scene) else set())  # large, so it is only refreshed when it is there
+            done = run_import(context.scene, man, root, whole if self.part == "ALL" else {self.part})
         except (exchange.ManifestError, RuntimeError, OSError) as e:
             self.report({"ERROR"}, str(e))
             return {"CANCELLED"}
@@ -237,7 +256,7 @@ class VFXTS_OT_place(bpy.types.Operator):
             self.report({"WARNING"}, "There are no tracked points here. Click nearer to some dots")
             return {"RUNNING_MODAL"}
         kind, sure = hit
-        text = {"floor": "Standing on the floor", "surface": "Standing on the surface", "point": "Placed at the distance of the nearest tracked point"}[kind]
+        text = {"floor": "Standing on the floor", "surface": "Standing on the surface", "model": "Standing on the reconstructed scene", "point": "Placed at the distance of the nearest tracked point"}[kind]
         if context.active_object.animation_data and context.active_object.animation_data.action:
             text += ". It has an animation of its own, which can still move it"
         if not sure and kind != "point":
@@ -292,6 +311,28 @@ class VFXTS_PT_main(bpy.types.Panel):
             return
         col.label(text=st.summary or os.path.basename(os.path.dirname(st.path)), icon="CHECKMARK")
         col.operator("vfxts.import_part", icon="FILE_REFRESH", text="Update imported assets").part = "ALL"
+
+
+class VFXTS_PT_model(bpy.types.Panel):
+    bl_label = "Reconstructed scene"
+    bl_parent_id = "VFXTS_PT_main"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path)
+
+    def draw(self, context):
+        col, st = self.layout.column(), context.scene.vfxts
+        n = len(model.objects(context.scene))
+        col.operator("vfxts.import_part", icon="SCENE_DATA", text="Import the scene" if not n else "Update the scene").part = "MODEL"
+        if n:
+            col.label(text="%d objects" % n, icon="OUTLINER_COLLECTION")
+            col.prop(st, "model_mode")
+            col.prop(st, "model_lit")
+        else:
+            col.label(text="Build it in the studio first, under Scene", icon="INFO")
 
 
 class VFXTS_PT_parts(bpy.types.Panel):
@@ -416,7 +457,7 @@ def _diagnostics(path):
 
 
 CLASSES = (VFXTS_Layer, VFXTS_State, VFXTS_OT_import_project, VFXTS_OT_import_part, VFXTS_OT_verify, VFXTS_OT_holdout, VFXTS_OT_place, VFXTS_OT_shadows,
-           VFXTS_UL_layers, VFXTS_PT_main, VFXTS_PT_place, VFXTS_PT_parts, VFXTS_PT_occlusion, VFXTS_PT_diagnostics)
+           VFXTS_UL_layers, VFXTS_PT_main, VFXTS_PT_place, VFXTS_PT_model, VFXTS_PT_parts, VFXTS_PT_occlusion, VFXTS_PT_diagnostics)
 
 
 def register():

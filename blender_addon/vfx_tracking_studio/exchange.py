@@ -190,6 +190,9 @@ def validate(d, root=None):
     for i, o in enumerate(d.get("occluders") or []):
         file_ref(o.get("file"), "occluders[%d].file" % i)
         need(o, "occluders[%d]" % i, "name", text, "a string")
+    if d.get("model"):
+        for k in ("file", "objects", "stills"):
+            file_ref(d["model"].get(k), "model.%s" % k)
     return p
 
 

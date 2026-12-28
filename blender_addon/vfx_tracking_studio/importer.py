@@ -296,10 +296,15 @@ def place(context, ob, origin, direction):
         xyz, conf = z["xyz"], z["confidence"]
     if len(xyz) > 200:
         xyz = xyz[conf >= np.quantile(conf, 0.15)]
-    hit = surface.surface_at(xyz, origin, direction, has_floor(man))
-    if hit is None:
-        return None
-    position, normal, kind, sure = hit
+    from . import model
+    solid = model.hit(context, origin, direction)
+    if solid:
+        position, normal, kind, sure = solid[0], surface.level(solid[1]), "model", True
+    else:
+        found = surface.surface_at(xyz, origin, direction, has_floor(man))
+        if found is None:
+            return None
+        position, normal, kind, sure = found
     # Scenes without a measured scale can be tiny or huge. An object that would fill the view is made a sensible size.
     size, away = max(ob.dimensions), float(np.linalg.norm(position - np.array(origin)))
     if size > 0.45 * away or (0 < size < 0.004 * away):

@@ -10,26 +10,29 @@ Used as unmodified packages. Versions are pinned in `uv.lock`.
 | PyAV | Scrubbing. Its wheels contain FFmpeg libraries | BSD-3-Clause; the FFmpeg libraries are GPL |
 | FFmpeg program, through imageio-ffmpeg | Decoding, encoding | GPL-3.0-or-later (the wrapper is BSD-2-Clause) |
 | Qt for Python (PySide6 Essentials) | Interface | LGPL-3.0 |
-| PyTorch | AI inference | BSD-3-Clause and others |
-| Transformers, safetensors | Model code and loading | Apache-2.0 |
+| ONNX Runtime, with DirectML on Windows | Runs the AI models | MIT; DirectML.dll: Microsoft software license, redistributable |
 | NVIDIA Warp | GPU kernels | Apache-2.0 |
 | OpenEXR | Depth and lens maps | BSD-3-Clause |
 | psutil, nvidia-ml-py | Diagnostics | BSD-3-Clause |
-| Sorty: themes, color math, glass optics, sounds (translated to Python) | Look and sound of the window | MIT, Copyright (c) 2026 Sorty contributors |
-| AeroFlow: sky themes, measured glass tint | Look of the window | MIT, Copyright (c) 2026 AeroFlow contributors |
-| Jack: look of buttons on glass | Look of the window | MIT, Copyright (c) 2026 The Jack project |
+| Sorty: themes, color math, sounds (translated to Python) | Look and sound of the window | MIT, Copyright (c) 2026 Sorty contributors |
+| AeroFlow: sky themes | Look of the window | MIT, Copyright (c) 2026 AeroFlow contributors |
 | python-sounddevice with PortAudio | Sound output | MIT |
 | Lucide icons (56 icons, `studio/app/icons.json`) | Interface icons | ISC, text in `studio/app/LUCIDE_LICENSE.txt` |
 
-## Models, downloaded only on request
+## Models
 
-| Model | License | Source |
-|---|---|---|
-| SAM 2.1 Tiny, Small, Base+ | Apache-2.0 | huggingface.co/facebook |
-| Depth Anything V2 Small | Apache-2.0 | huggingface.co/depth-anything |
+Converted to ONNX with `scripts/export_models.py`; weights stored in half precision, otherwise unchanged.
 
-The larger Depth Anything V2 models are licensed for non-commercial use and are not offered. The small metric variants
-state no license on their model pages, so they are not offered either.
+| Model | Use | Comes with the app | License | Source |
+|---|---|---|---|---|
+| EdgeTAM | Masks | Yes | Apache-2.0 | huggingface.co/yonigozlan/EdgeTAM-hf, from github.com/facebookresearch/EdgeTAM |
+| SAM 2.1 Tiny, Small, Base+ | Masks | Download | Apache-2.0 | huggingface.co/facebook |
+| Depth Anything V2 Small | Depth | Yes | Apache-2.0 | huggingface.co/depth-anything |
+| Depth Anything 3 Small | Lens estimate | Yes, not in Light | Apache-2.0 | huggingface.co/depth-anything/DA3-SMALL |
+| UPerNet with ConvNeXt Tiny, trained on ADE20K | Names of objects | Yes, download in Light | MIT | huggingface.co/openmmlab/upernet-convnext-tiny |
+
+Larger Depth Anything models are licensed for non-commercial use and are not offered. The Apache License 2.0 is at
+[apache.org/licenses/LICENSE-2.0](https://www.apache.org/licenses/LICENSE-2.0).
 
 The application and the Blender add-on are GPL-3.0-or-later; see `LICENSE`.
 
@@ -40,9 +43,7 @@ Source code: [ffmpeg.org](https://ffmpeg.org/download.html), [x264](https://code
 [x265](https://bitbucket.org/multicoreware/x265_git), build scripts in [pyav-ffmpeg](https://github.com/PyAV-Org/pyav-ffmpeg) and
 [imageio-binaries](https://github.com/imageio/imageio-binaries). Qt source code: [download.qt.io](https://download.qt.io).
 
-NVIDIA's CUDA libraries are not included. The app can download them on request from pytorch.org and pypi.org, under NVIDIA's license.
-
-## MIT license text for Sorty, AeroFlow and Jack
+## MIT license text for Sorty and AeroFlow
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to
 deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or

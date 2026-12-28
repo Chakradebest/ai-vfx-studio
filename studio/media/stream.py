@@ -33,7 +33,7 @@ def fit_size(width: int, height: int, long_side: int | None) -> tuple[int, int]:
 class FrameStream:
     """Iterate ``(frame_number, image)`` for ``start, start+step, ... <= stop``.
 
-    pix is ``gray`` (H, W), ``rgb24`` (H, W, 3) or ``rgb48`` (H, W, 3, uint16).
+    pix is ``gray`` (H, W), ``rgb24`` (H, W, 3), ``rgb48`` (H, W, 3, uint16) or ``yuv420p`` (H * 3 / 2, W), the planes as they are in the file.
     ``decoder`` afterwards says what actually ran, for example ``cuda`` or ``software``.
     """
 
@@ -85,7 +85,7 @@ class FrameStream:
                 vf.append(f"scale={sw}:{sh}:flags=area")
         if _ROT[rot]:
             vf.append(_ROT[rot])
-        out = {"gray": "gray", "rgb24": "rgb24", "rgb48": "rgb48le"}[self.pix]
+        out = {"gray": "gray", "rgb24": "rgb24", "rgb48": "rgb48le", "yuv420p": "yuv420p"}[self.pix]
         vf.append(f"format={out}")
         dt = float(np.median(np.diff(self.pts[self.start:self.start + 50]))) if len(self.pts) > self.start + 1 else 0.04
         seek = self.pts[self.start] - self.info["start_time"] - 0.5 * dt
@@ -98,7 +98,8 @@ class FrameStream:
 
     def _read_ffmpeg(self, out: queue.Queue) -> None:
         w, h = self.size
-        ch, dtype = {"gray": (1, np.uint8), "rgb24": (3, np.uint8), "rgb48": (3, np.uint16)}[self.pix]
+        h = h * 3 // 2 if self.pix == "yuv420p" else h
+        ch, dtype = {"rgb24": (3, np.uint8), "rgb48": (3, np.uint16)}.get(self.pix, (1, np.uint8))
         nbytes = w * h * ch * dtype().itemsize
         shape = (h, w) if ch == 1 else (h, w, ch)
         for hw in self._candidates:

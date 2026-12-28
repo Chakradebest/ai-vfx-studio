@@ -22,7 +22,7 @@ from studio.tracking.store import TrackStore
 JOB_TITLES = {"import_media": "Importing footage", "make_proxy": "Making proxy", "track": "Tracking", "solve": "Track and solve",
               "track_point": "Tracking point", "mask_predict": "Selecting object", "mask_suggest": "Finding objects",
               "mask_propagate": "Propagating mask", "depth": "Estimating depth", "align_depth": "Aligning depth", "export": "Exporting",
-              "download_model": "Downloading model", "download_gpu": "Downloading GPU support",
+              "download_model": "Downloading model", "build_scene": "Building scene", "mask_object": "Outlining object",
               "install_addon": "Installing the Blender add-on", "benchmark": "Benchmark", "auto": "Automatic setup"}
 
 
@@ -42,9 +42,6 @@ class Worker(QObject):
         self.proc = p = QProcess(self)
         env = QProcessEnvironment.systemEnvironment()
         env.insert("PYTHONIOENCODING", "utf-8")
-        env.insert("TRANSFORMERS_VERBOSITY", "error")
-        env.insert("HF_HUB_OFFLINE", "1")
-        env.insert("HF_HUB_DISABLE_PROGRESS_BARS", "1")
         p.setProcessEnvironment(env)
         p.setWorkingDirectory(str(Path(__file__).resolve().parents[2]))
         p.readyReadStandardOutput.connect(self._read)
@@ -123,6 +120,7 @@ class Studio(QObject):
     masksChanged = Signal(str)
     depthChanged = Signal()
     selectionChanged = Signal()
+    modelChanged = Signal()
     toolChanged = Signal(str)
     jobChanged = Signal(object)
     jobFinished = Signal(str, dict)
@@ -163,6 +161,7 @@ class Studio(QObject):
         self.solveChanged.emit()
         self.layersChanged.emit()
         self.depthChanged.emit()
+        self.modelChanged.emit()
 
     def _load_media(self) -> None:
         self.pts = None
@@ -406,6 +405,7 @@ class Studio(QObject):
         if "point" in r:
             self.solveChanged.emit()
         if "preview" in r and r["preview"]["layer"] == self.layer_id:
+            self.set_frame(r["preview"]["frame"])
             self.preview = r["preview"]
             self.masksChanged.emit(self.layer_id)
         if "suggestions" in r:
@@ -413,8 +413,11 @@ class Studio(QObject):
             self.layersChanged.emit()
             if not self.suggestions:
                 self.notice.emit("info", "No clear objects were found on this frame.", "Click the object yourself.")
-        if "layer" in r:
+        if "layers" in r:
             self.layersChanged.emit()
-            self.masksChanged.emit(r["layer"]["id"])
+            for x in r["layers"]:
+                self.masksChanged.emit(x["id"])
+        if "model" in r and isinstance(r["model"], dict):
+            self.modelChanged.emit()
         if "depth" in r or "solve" in r:
             self.depthChanged.emit()

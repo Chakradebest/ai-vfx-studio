@@ -22,7 +22,6 @@ from PySide6.QtWidgets import (
 )
 
 from studio.app import sounds, theme
-from studio.app.glass import LiquidButton, LiquidTool
 
 
 def label(text: str = "", role: str = "", wrap: bool = False, select: bool = False) -> QLabel:
@@ -46,7 +45,8 @@ def set_role(w: QWidget, role: str) -> None:
 
 
 def button(text: str, fn: Callable, kind: str = "", icon: str = "", tip: str = "") -> QPushButton:
-    b = LiquidButton(f" {text}" if icon else text)
+    b = QPushButton(f" {text}" if icon else text)
+    b.pressed.connect(lambda: None if b.property("quietly") else sounds.play("press"))
     b.setAccessibleName(text)
     if kind:
         b.setProperty("kind", kind)
@@ -60,7 +60,8 @@ def button(text: str, fn: Callable, kind: str = "", icon: str = "", tip: str = "
 
 
 def tool(icon: str, tip: str, fn: Callable | None = None, checkable: bool = False, size: int = 18) -> QToolButton:
-    b = LiquidTool()
+    b = QToolButton()
+    b.pressed.connect(lambda: None if b.property("quietly") else sounds.play("press"))
     theme.set_icon(b, icon, "text2", "text" if checkable else None)
     b.setIconSize(QSize(size, size))
     b.setToolTip(tip)
@@ -145,7 +146,7 @@ def row(*items, spacing: int = 8, stretch: int | None = None) -> QWidget:
 
 def field(name: str, w: QWidget, tip: str = "") -> QWidget:
     lb = label(name, "label")
-    lb.setMinimumWidth(104)
+    lb.setMinimumWidth(98)
     lb.setBuddy(w)
     if tip:
         lb.setToolTip(tip)
@@ -153,30 +154,86 @@ def field(name: str, w: QWidget, tip: str = "") -> QWidget:
     return row(lb, w, stretch=1)
 
 
-class Panel(QScrollArea):
-    """Scrolling inspector column."""
+class Section(QWidget):
+    """A titled part of a panel that folds away. The panel remembers nothing; every start shows the useful parts open."""
 
-    def __init__(self):
+    def __init__(self, title: str, opened: bool = True):
         super().__init__()
+        o = QVBoxLayout(self)
+        o.setContentsMargins(0, 0, 0, 0)
+        o.setSpacing(0)
+        self.head = QToolButton()
+        self.head.setProperty("kind", "fold")
+        self.head.setCheckable(True)
+        self.head.setChecked(opened)
+        self.head.setText(title)
+        self.head.setAccessibleName(title)
+        self.head.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+        self.head.setIconSize(QSize(12, 12))
+        self.head.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.head.setFixedHeight(26)
+        self.head.toggled.connect(self._fold)
+        o.addWidget(self.head)
+        self.box = QWidget()
+        self.v = QVBoxLayout(self.box)
+        self.v.setContentsMargins(12, 9, 12, 12)
+        self.v.setSpacing(6)
+        o.addWidget(self.box)
+        self.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
+        self._fold(opened)
+
+    def _fold(self, on: bool) -> None:
+        self.box.setVisible(on)
+        theme.set_icon(self.head, "chevron-down" if on else "chevron-right")
+
+
+class Panel(QScrollArea):
+    """Scrolling column. After ``section`` everything that is added belongs to that section."""
+
+    def __init__(self, page: bool = False):
+        super().__init__()
+        self.page = page  # pages have plain headings, inspectors have folding sections
         self.setWidgetResizable(True)
         self.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff)
         self.setFrameShape(QFrame.NoFrame)
         self.body = QWidget()
         self.v = QVBoxLayout(self.body)
-        self.v.setContentsMargins(16, 16, 16, 16)
-        self.v.setSpacing(8)
+        self.v.setContentsMargins(0, 0, 0, 0)
+        self.v.setSpacing(8 if page else 0)
         self.v.setAlignment(Qt.AlignTop)
         self.setWidget(self.body)
+        self.at = self.v
+        if not page:
+            top = QWidget()
+            self.at = QVBoxLayout(top)
+            self.at.setContentsMargins(12, 12, 12, 12)
+            self.at.setSpacing(6)
+            self.v.addWidget(top)
+            self._top = top
 
     def add(self, *ws) -> None:
         for w in ws:
-            self.v.addWidget(w)
+            self.at.addWidget(w)
 
-    def section(self, text: str) -> QLabel:
-        self.v.addSpacing(12 if self.v.count() else 0)
-        lb = label(text, "section")
-        self.v.addWidget(lb)
-        return lb
+    def section(self, text: str, opened: bool = True) -> QWidget:
+        if self.page:
+            self.v.addSpacing(14 if self.v.count() else 0)
+            lb = label(text, "section")
+            self.v.addWidget(lb)
+            return lb
+        if self.at.parentWidget() is self._top and self.at.count() == 0:
+            self._top.hide()
+        s = Section(text, opened)
+        self.v.addWidget(s)
+        self.at = s.v
+        return s
+
+
+def area(kind: str) -> QFrame:
+    """A plain colored part of the window: top, bottom, side, page, strip, low, notice or card."""
+    f = QFrame()
+    f.setProperty("area", kind)
+    return f
 
 
 def clear(layout) -> None:

@@ -1,17 +1,19 @@
-"""Carry approved key masks through the clip, with resume and interpolation for high frame rates."""
+"""Carry approved key masks through the clip: several layers in one pass, with resume and interpolation for high frame rates."""
 
 from __future__ import annotations
 
 import json
+from collections import deque
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 
 import cv2
 import numpy as np
 
+from studio.ai.models import MODELS, best
+from studio.ai.runtime import available, threads
 from studio.compositing.matte import MaskFiles, mask_size
 from studio.core.errors import StudioError
-from studio.gpu.models import MODELS, ai_runtime, is_installed
 from studio.jobs.context import JobContext
 from studio.media.stream import FrameStream, fit_size
 from studio.storage.files import write_json
@@ -19,18 +21,12 @@ from studio.storage.project import Project
 
 
 def make_engine(engine: str = "auto"):
-    """``auto`` picks an installed SAM model, otherwise the classic engine."""
+    """``auto`` picks the best installed AI model, otherwise the classic engine."""
     from studio.segmentation.classic import ClassicEngine
+    if engine == "auto":
+        engine = (best("segmentation") if available() else None) or "classic"
     if engine == "classic":
         return ClassicEngine()
-    if engine == "auto":
-        if ai_runtime()["torch"]:
-            for m in ("sam2.1-small", "sam2.1-base-plus", "sam2.1-tiny"):
-                if is_installed(m):
-                    engine = m
-                    break
-        if engine == "auto":
-            return ClassicEngine()
     if engine not in MODELS:
         raise StudioError("engine_unknown", "This mask engine is not known.")
     from studio.segmentation.sam import SamEngine
@@ -70,110 +66,196 @@ def between(a: np.ndarray, b: np.ndarray, count: int) -> list[np.ndarray]:
 
 
 def auto_step(fps: float) -> int:
-    return max(1, round(fps / 60)) if fps > 80 else 1
+    """Between two analysed frames an outline moves so little that it can be filled in. Up to 48 per second every frame is analysed."""
+    return max(1, round(fps / 30)) if fps > 48 else 1
 
 
-def propagate(project: Project, layer_id: str, info: dict, pts, first: int, last: int, engine: str = "auto",
+class _Classic:
+    """Lets the classic engine follow several objects: it keeps one state per object and looks at whole pictures."""
+
+    def __init__(self, engine):
+        self.make, self.of = type(engine), {}
+
+    def start(self, lid: str, keys: dict) -> None:
+        self.of[lid] = e = self.make()
+        e.start(keys)
+
+    def seed(self, lid: str, frame: int, rgb, mask, key: bool) -> None:
+        self.of[lid].seed(rgb, mask)
+
+    def step(self, lids: list[str], frame: int, rgb, reverse: bool) -> dict:
+        return {k: self.of[k].step(frame, rgb, reverse) for k in lids}
+
+    def turn(self) -> None:
+        pass
+
+
+class _Sam:
+    """Looks at each picture once and finds every object in it."""
+
+    def __init__(self, engine):
+        self.e, self.of = engine, {}
+
+    def start(self, lid: str, keys: dict) -> None:
+        from studio.segmentation.sam import Track
+        self.of[lid] = Track({f: self.e.memory_of(self.e.look(rgb), m) for f, (rgb, m) in keys.items()})
+
+    def seed(self, lid: str, frame: int, rgb, mask, key: bool) -> None:
+        t = self.of[lid]
+        t.recent.append(t.keys[frame] if key else self.e.memory_of(self.e.look(rgb), mask))
+
+    def step(self, lids: list[str], frame: int, rgb, reverse: bool) -> dict:
+        f = self.e.look(rgb)
+        return {k: self.e.find(self.of[k], f, frame, reverse) for k in lids}
+
+    def turn(self) -> None:
+        for t in self.of.values():
+            t.recent.clear()
+
+
+def propagate(project: Project, layers: str | list[str], info: dict, pts, first: int, last: int, engine: str = "auto",
               step: int | None = None, ctx: JobContext | None = None) -> dict:
-    """Propagate in both directions from the approved frames of a layer. A cancelled run continues where it stopped."""
+    """Propagate in both directions from the approved frames of one or more layers. A cancelled run continues where it stopped."""
     ctx = ctx or JobContext()
-    files = MaskFiles(project, layer_id)
-    keys = [k for k in files.keys() if first <= k <= last]
-    if not keys:
-        raise StudioError("no_key_mask", "This layer has no approved mask in the range.",
-                          "Click the object or paint it on one frame first.")
+    ids = [layers] if isinstance(layers, str) else list(layers)
+    files = {k: MaskFiles(project, k) for k in ids}
+    keys = {k: [f for f in files[k].keys() if first <= f <= last] for k in ids}
+    ids = [k for k in ids if keys[k]]
+    if not ids:
+        raise StudioError("no_key_mask", "This layer has no approved mask in the range.", "Click the object or paint it on one frame first.")
     step = step or auto_step(info["fps"])
     with ctx.stage("Loading mask engine"):
         eng = make_engine(engine)
-        eng.stride = step
-    mw, mh = mask_size(info)
-    sw, sh = fit_size(info["width"], info["height"], 1280 if eng.id != "classic" else 960)
+        classic = eng.id == "classic"
+        run = _Classic(eng) if classic else _Sam(eng)
+    size = mask_size(info)
+    look = fit_size(info["width"], info["height"], 960) if classic else (eng.side, eng.side)
 
     # Resume only when nothing that shapes the result has changed.
-    sig = {"keys": [(k, files.key_path(k).stat().st_mtime_ns) for k in keys], "engine": eng.id, "step": step, "range": [first, last],
-           "source": info["fingerprint"]["value"]}
-    state = files.dir / "propagation.json"
-    done: set[int] = set()
-    try:
-        prev = json.loads(state.read_text())
-        if prev["signature"] == json.loads(json.dumps(sig)) and not prev["complete"]:
-            done = {f for f in prev["done"] if files.raw_path(f).exists()}
-    except (OSError, ValueError, KeyError):
-        pass
-    if not done:
-        for f in (files.dir / "raw").glob("[0-9]*.png"):  # results of the previous propagation of this layer
-            if first <= int(f.stem) <= last:
-                f.unlink()
+    done: dict[str, set[int]] = {}
+    sig = {}
+    for k in ids:
+        fk, state = files[k], files[k].dir / "propagation.json"
+        sig[k] = {"keys": [(f, fk.key_path(f).stat().st_mtime_ns) for f in keys[k]], "engine": eng.id, "step": step, "range": [first, last],
+                  "source": info["fingerprint"]["value"], "version": 2}
+        done[k] = set()
+        try:
+            prev = json.loads(state.read_text())
+            if prev["signature"] == json.loads(json.dumps(sig[k])) and not prev["complete"]:
+                done[k] = {f for f in prev["done"] if fk.raw_path(f).exists()}
+        except (OSError, ValueError, KeyError):
+            pass
+        if not done[k]:
+            for f in (fk.dir / "raw").glob("[0-9]*.png"):  # results of the previous propagation of this layer
+                if first <= int(f.stem) <= last:
+                    f.unlink()
+
+    pool = ThreadPoolExecutor(max(2, threads() // 2))
+    waiting: deque = deque()
+
+    def settle(limit: int = 0) -> None:
+        while len(waiting) > limit:
+            k, f, job = waiting.popleft()
+            job.result()
+            done[k].add(f)
 
     def save(complete: bool) -> None:
-        write_json(state, {"signature": sig, "done": sorted(done), "complete": complete})
+        settle()
+        for k in ids:
+            write_json(files[k].dir / "propagation.json", {"signature": sig[k], "done": sorted(done[k]), "complete": complete})
+
+    def finish_one(k: str, f: int, m: np.ndarray, rgb: np.ndarray) -> None:
+        if m.dtype != np.uint8:
+            from studio.segmentation.sam import to_mask
+            m = to_mask(m, (size[1], size[0]), rgb)
+        elif m.shape != (size[1], size[0]):
+            m = cv2.resize(m, size, interpolation=cv2.INTER_LINEAR)
+        files[k].write(f, m)
 
     with ctx.stage("Reading approved frames"):
-        key_rgb = {}
-        for k in keys:
-            _, rgb = next(iter(FrameStream(info, pts, k, k, 1, (sw, sh), "rgb24")))
-            key_rgb[k] = (rgb, files.read(k))
-        eng.start(key_rgb)
+        key_rgb: dict[int, np.ndarray] = {}
+        for f in sorted({f for k in ids for f in keys[k]}):
+            ctx.check()
+            key_rgb[f] = next(iter(FrameStream(info, pts, f, f, 1, look, "rgb24")))[1]
+        for k in ids:
+            run.start(k, {f: (key_rgb[f], files[k].read(f)) for f in keys[k]})
 
-    total = max(1, (last - keys[0]) // step + (keys[0] - first) // step)
-    count = [0]
+    begin = {k: keys[k][0] for k in ids}
+    lo, hi = min(begin.values()), max(begin.values())
+    total = max(1, (last - lo) // step + (hi - first) // step)
+    count = 0
 
-    def run(frames, reverse: bool) -> None:
-        anchor = keys[0]
-        eng.seed(*key_rgb[anchor])
-        warm: list[tuple[int, np.ndarray]] = []
+    def sweep(frames, reverse: bool) -> None:
+        nonlocal count
+        run.turn()
+        warm: dict[str, deque] = {k: deque(maxlen=7) for k in ids}
+        live: set[str] = set()
         for f, rgb in frames:
             if ctx.cancelled:
                 save(False)
                 ctx.check()
-            count[0] += 1
-            if f in key_rgb:
-                eng.seed(*key_rgb[f])
-                continue
-            if f in done:
-                # Finished earlier. Keep the last few to rebuild the short-term memory before continuing.
-                warm.append((f, rgb))
-                warm[:] = warm[-7:]
-                continue
-            for wf, wr in warm:
-                eng.seed(wr, files.read(wf))
-                eng.step(wf, wr, reverse)
-            warm.clear()
-            m = eng.step(f, rgb, reverse)
-            files.write(f, cv2.resize(m, (mw, mh), interpolation=cv2.INTER_LINEAR) if m.shape != (mh, mw) else m)
-            done.add(f)
-            if count[0] % 25 == 0:
+            count += 1
+            todo = []
+            for k in ids:
+                if (f > begin[k]) if reverse else (f < begin[k]):
+                    continue
+                if k not in live:
+                    live.add(k)
+                    if f not in keys[k]:  # with larger steps the approved frame itself may be skipped
+                        run.seed(k, begin[k], key_rgb[begin[k]], files[k].read(begin[k]), True)
+                if f in keys[k]:
+                    warm[k].clear()
+                    run.seed(k, f, rgb, files[k].read(f), True)
+                elif f in done[k]:
+                    warm[k].append((f, rgb))  # finished earlier; the last few rebuild the short-term memory
+                else:
+                    for g, r in warm[k]:
+                        run.seed(k, g, r, files[k].read(g), False)
+                    warm[k].clear()
+                    todo.append(k)
+            if todo:
+                for k, m in run.step(todo, f, rgb, reverse).items():
+                    waiting.append((k, f, pool.submit(finish_one, k, f, m, rgb)))
+                settle(24)
+            if count % 100 == 0:
                 save(False)
-            ctx.progress(min(1.0, count[0] / total), f"Frame {f}", frame=f)
+            ctx.progress(min(1.0, count / total), f"Frame {f}", frame=f)
 
-    with ctx.stage("Propagating mask"):
-        run(FrameStream(info, pts, keys[0], last, step, (sw, sh), "rgb24"), False)
-        if keys[0] > first:
-            run(reversed_frames(info, pts, keys[0], first, step, (sw, sh)), True)
-        save(False)
-    if step > 1:
-        with ctx.stage("Filling in-between frames"):
-            have = [f for f in files.frames() if first <= f <= last]
+    try:
+        with ctx.stage("Propagating mask"):
+            sweep(FrameStream(info, pts, lo, last, step, look, "rgb24"), False)
+            if hi > first:
+                sweep(reversed_frames(info, pts, hi, first, step, look), True)
+            save(False)
+        if step > 1:
+            with ctx.stage("Filling in-between frames"):
+                for k in ids:
+                    _fill(files[k], first, last, ctx, pool)
+        save(True)
+    finally:
+        pool.shutdown(cancel_futures=True)
+    for k in ids:
+        x = project.layer(k)
+        x.engine, x.keyframes = eng.id, files[k].keys()
+        project.put_layer(x)
+    return {"frames": len(files[ids[0]].frames()), "engine": eng.id, "step": step, "layers": ids, "device": "cpu" if classic else eng.device}
 
-            def fill(pair) -> int:
-                a, b = pair
-                if b - a > 1:
-                    for k, m in enumerate(between(files.read(a), files.read(b), b - a - 1), a + 1):
-                        files.write(k, m)
-                return b
 
-            pairs = list(zip(have[:-1], have[1:]))
-            with ThreadPoolExecutor(8) as ex:
-                for k in range(0, len(pairs), 32):  # small groups keep cancellation quick
-                    ctx.check()
-                    b = list(ex.map(fill, pairs[k:k + 32]))[-1]
-                    ctx.progress(min(1.0, (k + 32) / len(pairs)), f"Frame {b}")
-            for edge, rng in ((have[0], range(first, have[0])), (have[-1], range(have[-1] + 1, last + 1))):
-                for f in rng:
-                    files.write(f, files.read(edge))
-    save(True)
-    layer = project.layer(layer_id)
-    layer.engine = eng.id
-    layer.keyframes = files.keys()
-    project.put_layer(layer)
-    return {"frames": len(files.frames()), "engine": eng.id, "step": step}
+def _fill(files: MaskFiles, first: int, last: int, ctx: JobContext, pool: ThreadPoolExecutor) -> None:
+    have = [f for f in files.frames() if first <= f <= last]
+
+    def fill(pair) -> int:
+        a, b = pair
+        if b - a > 1:
+            for k, m in enumerate(between(files.read(a), files.read(b), b - a - 1), a + 1):
+                files.write(k, m)
+        return b
+
+    pairs = list(zip(have[:-1], have[1:]))
+    for k in range(0, len(pairs), 32):  # small groups keep cancellation quick
+        ctx.check()
+        b = list(pool.map(fill, pairs[k:k + 32]))[-1]
+        ctx.progress(min(1.0, (k + 32) / len(pairs)), f"Frame {b}")
+    for edge, rng in ((have[0], range(first, have[0])), (have[-1], range(have[-1] + 1, last + 1))):
+        for f in rng:
+            files.write(f, files.read(edge))

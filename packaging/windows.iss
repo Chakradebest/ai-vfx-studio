@@ -1,26 +1,35 @@
-; Inno Setup script: iscc /DVersion=0.1.1 packaging\windows.iss
+; Inno Setup script: iscc /DVersion=0.2.0 [/DLight] packaging\windows.iss
 ; Installs for the current user, so no administrator rights are needed.
 #ifndef Version
   #error Pass the version with /DVersion=
 #endif
+#ifdef Light
+  #define Name "VFX Studio Light"
+  #define File "VFX-Studio-Light-Windows-Setup"
+  #define Id "{{A2C1F6D4-8E57-4F0B-9B1E-5C7D2E90B6A3}"
+#else
+  #define Name "VFX Studio"
+  #define File "VFX-Studio-Windows-Setup"
+  #define Id "{{6E0B7C52-3C0D-4B57-9A56-1D9B0B6C2F41}"
+#endif
 
 [Setup]
-AppId={{6E0B7C52-3C0D-4B57-9A56-1D9B0B6C2F41}
-AppName=VFX Studio
+AppId={#Id}
+AppName={#Name}
 AppVersion={#Version}
-AppVerName=VFX Studio {#Version}
+AppVerName={#Name} {#Version}
 AppPublisher=VFX Studio contributors
 AppPublisherURL=https://github.com/Chakradebest/ai-vfx-studio
 AppSupportURL=https://github.com/Chakradebest/ai-vfx-studio/issues
 PrivilegesRequired=lowest
-DefaultDirName={autopf}\VFX Studio
+DefaultDirName={autopf}\{#Name}
 DisableProgramGroupPage=yes
 DisableDirPage=no
-UninstallDisplayIcon={app}\VFX Studio.exe
+UninstallDisplayIcon={app}\{#Name}.exe
 SetupIconFile=..\assets\icon.ico
 LicenseFile=..\LICENSE
 OutputDir=..\out
-OutputBaseFilename=VFX-Studio-Windows-Setup
+OutputBaseFilename={#File}
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
@@ -37,11 +46,11 @@ Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
-Source: "..\dist\VFX Studio\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\{#Name}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\VFX Studio"; Filename: "{app}\VFX Studio.exe"
-Name: "{autodesktop}\VFX Studio"; Filename: "{app}\VFX Studio.exe"; Tasks: desktopicon
+Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Name}.exe"
+Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Name}.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\VFX Studio.exe"; Description: "Open VFX Studio"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#Name}.exe"; Description: "Open {#Name}"; Flags: nowait postinstall skipifsilent

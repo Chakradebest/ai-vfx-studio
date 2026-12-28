@@ -96,6 +96,40 @@ clicks were tried on every surface of eight generated shots, four of them never 
 Right beside an edge the points alone cannot always tell which surface was meant. The add-on then says it is not certain. `tests/integration/test_placement.py`
 repeats this check on every system.
 
+## Version 0.2: speed
+
+One 92 second 4K clip (H.264, 100 Mbit/s, 2,755 frames, drone), on a laptop with an RTX 5080, whole jobs including decoding and saving:
+
+| Job | Time | Before (0.1.4 as installed, AI on the processor) |
+|---|---|---|
+| Mask through the whole clip, EdgeTAM | 68 s | about 2.5 s per frame (SAM 2.1 Small, the model alone) |
+| Mask, every second frame | 52 s | |
+| Depth, balanced | 79 s | about 0.5 s per frame, the model alone |
+| Depth, preview | 25 s | |
+| 3D scene, balanced: 64 views, 2.1 million triangles, 247 objects | 180 to 190 s | not available |
+| Corrected copy of the footage at export | about 65 s | about 120 s |
+
+On the Intel graphics of the same laptop, the model alone: masks 0.19 s per frame, preview depth 0.09 s per frame. On its processor: masks 0.41 s per frame.
+
+**Same answers.** The converted depth model differs from the original PyTorch model by 0.03% on average. EdgeTAM compared with SAM 2.1 over 300 frames of the drone clip: IoU 0.92 to 0.93, while SAM 2.1
+Small and Base+ agree with each other at 0.93 to 0.94. Against exact masks of a generated wall, the IoU is 0.999.
+
+## Scene models
+
+| Check | Result |
+|---|---|
+| Generated room with known walls, fast setting, 9 views (`tests/integration/test_scene.py`) | median distance to the true surfaces below 3 cm, 85% within 12 cm; this is a limit in the tests on every system |
+| Drone clip: measured distances against tracked points | median 0.6% of the distance; 90% within 15% |
+| Drone clip: tracked points to the finished surface | median 0.24 m, 80% within 0.46 m (cells of 0.45 m) |
+| Blender 5.0 and 4.2 | every triangle and object arrives in place, a second import changes nothing, modes work (`tests/blender`) |
+
+**Real size.** The flight record of the drone clip puts the camera 34 to 81 m high in the scene; the record itself says 35 to 76 m. Three separate thirds of the clip gave scales within 6% of each other. The old
+assumption of 30 m made everything 1.8 times too small.
+
+**Lens from the picture.** 3 to 6% off on three realistic clips, up to 50% off on abstract generated rooms. It is therefore only a hint and never overrides the solve.
+
+**Not measured:** how often names are right. In the courtyard example a wooden crate was called a cushion. AMD graphics cards, Macs with a screen, and graphics cards on Linux.
+
 ## Blender 5.0.1 and 4.2.16
 
 | Check | Result | Tolerance |

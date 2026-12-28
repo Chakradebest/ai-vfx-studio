@@ -5,7 +5,8 @@ from __future__ import annotations
 import sys
 from importlib import metadata
 
-from studio.gpu.models import MODELS, ai_runtime, is_installed
+from studio.ai.models import MODELS, is_installed
+from studio.ai.runtime import describe
 from studio.gpu.monitor import hardware
 from studio.media.ffmpeg import hw_decoders, run, tool
 
@@ -23,6 +24,6 @@ def environment() -> dict:
         ff, dec = None, []
     return {"hardware": hardware(), "python": sys.version.split()[0],
             "packages": {n: v(n) for n in ("numpy", "scipy", "opencv-python-headless", "pycolmap", "av", "pyside6-essentials",
-                                            "torch", "transformers", "openexr")},
-            "ffmpeg": ff, "hardware_decoders": dec, "ai": ai_runtime(),
+                                            "onnxruntime-directml", "onnxruntime-webgpu", "onnxruntime", "warp-lang", "openexr")},
+            "ffmpeg": ff, "hardware_decoders": dec, "ai": describe(),
             "models": {m: is_installed(m) for m in MODELS}}

@@ -20,6 +20,7 @@ from copy import deepcopy
 from dataclasses import asdict, dataclass, field, fields
 from pathlib import Path
 
+from studio import edition
 from studio.core.errors import StudioError
 from studio.storage.files import app_home, fingerprint, read_json, stable_hash, write_json
 
@@ -68,7 +69,8 @@ DEFAULTS = {
     "active_solve": None,
     "layers": [],
     "depth": {"model": "depth-anything-v2-small", "active": None},
-    "export": {"frame_start": 1, "plate": "auto", "include": ["camera", "points", "plate", "masks", "depth", "occluders"]},
+    "export": {"frame_start": 1, "plate": "auto", "include": ["camera", "points", "plate", "masks", "depth", "occluders", "model"]},
+    "model": {"active": None},
 }
 
 
@@ -89,6 +91,8 @@ class Project:
         now = time.time()
         data = {"schema": PROJECT_SCHEMA, "version": PROJECT_VERSION, "id": uuid.uuid4().hex, "name": name,
                 "created": now, "modified": now, "media": None, **deepcopy(DEFAULTS)}
+        if edition.LIGHT:
+            data["tracking"]["preset"] = "preview"
         p = cls(root, data)
         p.save()
         return p

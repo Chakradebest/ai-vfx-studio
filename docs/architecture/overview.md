@@ -50,7 +50,7 @@ Masks also restart when an approved frame changes.
 
 ## Adding a model
 
-Register it in `gpu/models.py` with a pinned revision and checksum. A mask engine needs `predict`, `start`, `seed` and `step`
+Convert it with `scripts/export_models.py`, add it to `ai/models.json` with size and checksum, and upload it to the `models-1` release. A mask engine needs `predict`, `start`, `seed` and `step`
 (see `segmentation/classic.py`, the smallest example).
 
 ## Linux

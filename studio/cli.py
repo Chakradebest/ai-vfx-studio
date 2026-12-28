@@ -44,7 +44,7 @@ def main(argv: list[str] | None = None) -> int:
             from studio.diagnostics.report import environment
             print(json.dumps(environment(), indent=1))
         elif a.cmd == "models":
-            from studio.gpu.models import MODELS, is_installed
+            from studio.ai.models import MODELS, is_installed
             if a.download:
                 JOBS["download_model"](None, {"model": a.download}, ctx)
             for x in MODELS.values():

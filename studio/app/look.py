@@ -93,7 +93,7 @@ def sky(id: str, name: str, light: bool, canvas: str, tint: str, text: str, quie
 
 THEMES: tuple[Theme, ...] = (
     Theme("fjord", "Fjord", "Everyday", (235, 0.014), (232, 0.105)),
-    Theme("graphite", "Graphite", "Everyday", (265, 0.006), (262, 0.17), ink=True),
+    Theme("graphite", "Graphite", "Everyday", (265, 0.006), (255, 0.13)),
     Theme("clear-day", "Clear Day", "Everyday", (240, 0.004), (250, 0.15)),
     Theme("dots", "Dot Matrix", "Everyday", (0, 0), (27, 0.2), frame=((0.93, 0, 0), (0.145, 0, 0)), ink=True, deeper=0.06, titles="Bahnschrift"),
     Theme("blackout", "Blackout", "Everyday", (260, 0.004), (235, 0.1), deeper=0.215, always="dark"),
@@ -103,7 +103,7 @@ THEMES: tuple[Theme, ...] = (
     Theme("gummy-bear", "Gummy Bear", "Bright", (15, 0.012), (18, 0.19), frame=((0.91, 0.055, 20), (0.23, 0.045, 12)), corners=1.6),
     Theme("mixtape", "Mixtape", "Vivid", (300, 0.014), (305, 0.17), frame=((0.905, 0.12, 85), (0.23, 0.05, 305)), corners=1.3),
     Theme("sticker", "Sticker Sheet", "Vivid", (350, 0.01), (355, 0.2), frame=((0.93, 0.13, 118), (0.22, 0.045, 352)), corners=1.3),
-    Theme("chrome", "Liquid Chrome", "Vivid", (265, 0.01), (265, 0.03), accent_light=(0.34, 0.9), frame=((0.895, 0.012, 265), (0.14, 0.008, 265)), deeper=0.055, corners=1.3),
+    Theme("chrome", "Chrome", "Vivid", (265, 0.01), (265, 0.03), accent_light=(0.34, 0.9), frame=((0.895, 0.012, 265), (0.14, 0.008, 265)), deeper=0.055, corners=1.3),
     Theme("arcade", "Arcade", "Vivid", (285, 0.022), (178, 0.14), accent_light=(0.47, 0.86), frame=((0.905, 0.05, 178), (0.17, 0.06, 285)), deeper=0.04, corners=1.3),
     Theme("vinyl", "Vinyl", "Warm", (205, 0.012), (33, 0.17), frame=((0.905, 0.035, 205), (0.225, 0.03, 210))),
     Theme("matcha", "Matcha", "Warm", (120, 0.012), (128, 0.1), frame=((0.915, 0.05, 118), (0.225, 0.025, 125))),
@@ -117,8 +117,8 @@ THEMES: tuple[Theme, ...] = (
     Theme("fountain-pen", "Fountain Pen", "Classic", (165, 0.012), (162, 0.075), accent_light=(0.38, 0.82), frame=((0.945, 0.028, 162), (0.2, 0.025, 165)), strong=True, titles="Sitka Heading"),
     Theme("harbor", "Harbor", "Classic", (250, 0.014), (252, 0.1), accent_light=(0.38, 0.83), frame=((0.94, 0.026, 250), (0.2, 0.035, 252)), strong=True, titles="Sitka Heading"),
     Theme("large-print", "Large Print", "Classic", (0, 0), (255, 0.16), accent_light=(0.38, 0.83), frame=((0.97, 0, 0), (0.12, 0, 0)), ink=True, deeper=0.07, strong=True),
-    sky("dark-glass", "Dark Glass", False, "#090B10", "#15181F", "#F4F6F9", "#BAC1CC", "#8FBCFF"),
-    sky("light-glass", "Light Glass", True, "#D9E2EE", "#FFFFFF", "#13171E", "#454E5D", "#1C5CC8"),
+    sky("dark-glass", "Night Sky", False, "#090B10", "#15181F", "#F4F6F9", "#BAC1CC", "#8FBCFF"),
+    sky("light-glass", "Morning Sky", True, "#D9E2EE", "#FFFFFF", "#13171E", "#454E5D", "#1C5CC8"),
     sky("midnight", "Midnight Aviation", False, "#040919", "#0C1738", "#EEF3FF", "#B0BDE2", "#FFC56E"),
     sky("deep-ocean", "Deep Ocean", False, "#021217", "#08272F", "#E8F7F7", "#A6C8CC", "#62E2D0"),
     sky("arctic", "Arctic", True, "#CFE3EC", "#F4FBFE", "#0D2430", "#385160", "#006384"),
@@ -135,7 +135,7 @@ MEANINGS = {"light": {"good": (23, 105, 57), "warn": (133, 86, 0), "bad": (180, 
 
 
 def find(id: str) -> Theme:
-    return next((t for t in THEMES if t.id == id), THEMES[0])
+    return next((t for t in THEMES if t.id == id), next(t for t in THEMES if t.id == "graphite"))
 
 
 def mode_of(theme: Theme, wanted: str) -> str:
@@ -188,29 +188,17 @@ def roles(id: str, mode: str) -> dict[str, Rgb]:
 
 
 # --- preferences -----------------------------------------------------------
-GLASS = {"angle": 140, "light": 80, "refraction": 75, "depth": 55, "dispersion": 35, "frost": 10, "splay": 25}
-PRESETS = {
-    "Standard": GLASS,
-    "Crystal": {"angle": 135, "light": 100, "refraction": 100, "depth": 70, "dispersion": 70, "frost": 0, "splay": 45},
-    "Water": {"angle": 160, "light": 70, "refraction": 85, "depth": 100, "dispersion": 15, "frost": 4, "splay": 90},
-    "Ice": {"angle": 120, "light": 85, "refraction": 45, "depth": 40, "dispersion": 30, "frost": 60, "splay": 20},
-}
 ICONS = {"dusk": "Dusk", "day": "Daylight", "onyx": "Onyx", "blueprint": "Blueprint", "paper": "Cut Paper", "neon": "Neon Night"}
 
 
 @dataclass
 class Prefs:
-    theme: str = "fjord"
+    theme: str = "graphite"
     mode: str = "dark"  # dark, light
-    surface: str = "glass"  # glass, frosted, solid
-    clarity: str = "clear"  # clear, balanced, tinted
-    footage_colors: bool = True  # the current frame colors the window behind the glass
-    motion: bool = True
-    sounds: bool = True  # drops and chimes for pressing, sliding and switching
+    sounds: bool = True  # quiet tones for pressing and switching
     results: bool = True  # a chime when a job is done
     volume: int = 45
     icon: str = "dusk"
-    glass: dict = field(default_factory=lambda: dict(GLASS))
 
 
 def _file():
@@ -225,7 +213,6 @@ def load() -> Prefs:
         for f in fields(Prefs):
             if type(d.get(f.name)) is type(getattr(p, f.name)):
                 setattr(p, f.name, d[f.name])
-        p.glass = {k: int(min(360 if k == "angle" else 100, max(0, p.glass.get(k, v)))) for k, v in GLASS.items()}
     except (OSError, ValueError, TypeError, AttributeError):
         pass
     p.theme, p.icon = find(p.theme).id, p.icon if p.icon in ICONS else "dusk"

@@ -5,7 +5,7 @@
 ## What you have now
 
 A working Windows application that turns a video into a 3D scene for Blender, plus the Blender add-on that imports it.
-Start it with **Start VFX Studio.cmd**. The add-on is `dist/vfx_tracking_studio-0.2.0.zip`.
+Start it with **Start VFX Studio.cmd**. The add-on is `dist/vfx_tracking_studio-0.3.0.zip`.
 
 ## What I did, in order
 
@@ -83,3 +83,12 @@ I created a Git repository here, but committed nothing.
 1. **Help.** A tab with a video tutorial, the steps, the add-on and common problems.
 2. **Still objects.** The first tutorial showed an object that was animated on purpose and looked badly tracked. Testing objects that do not move found a
    real fault in the floor detection. It was rewritten, and the add-on got *Place on footage* and shadows. The new tutorial's objects never move.
+
+## Fifth round: the whole scene, much faster, and a new window
+
+1. **Why AI was slow:** the installed app ran it on the processor. It now uses the graphics card without any setup, with models that come with the app.
+2. **Scenes:** a 3D model of the place, split into named objects, a map of it, and import into Blender.
+3. **Camera details** are found automatically. Drone clips get their real size from the flight record.
+4. **A new window** without glass. Themes now really change it: before, the footage colored the window and hid them.
+5. **VFX Studio Light** for small laptops, on all three systems.
+6. A longer tutorial with chapters, and a new Help page.

@@ -111,7 +111,7 @@ def surface_at(points, origin, direction, floor=False):
             if down is not None and s > 0.985 * down:  # beneath the floor, or the floor itself
                 continue
             score, around = rate(k[on])
-            found.append((score, s, _level(n), "surface", around))
+            found.append((score, s, level(n), "surface", around))
     if len(near) == 0 and not found:
         return None
     found.sort(key=lambda x: -x[0])
@@ -132,7 +132,7 @@ def surface_at(points, origin, direction, floor=False):
     return o + best[1] * d, best[2], best[3], bool(sure)
 
 
-def _level(n):
+def level(n):
     return UP.copy() if n @ UP > 0.97 else n
 
 

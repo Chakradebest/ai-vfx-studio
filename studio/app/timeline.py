@@ -58,9 +58,9 @@ class Timeline(QWidget):
         xa, xb = float(self._x(a)), float(self._x(b))
         p.setPen(Qt.NoPen)
         p.setBrush(theme.color("well"))
-        p.drawRoundedRect(QRectF(PAD - 4, 24, w - 2 * PAD + 8, 50), 8, 8)
+        p.drawRect(QRectF(PAD - 4, 24, w - 2 * PAD + 8, 50))
         p.setBrush(theme.color("raised"))
-        p.drawRoundedRect(QRectF(xa - 4, 24, max(1, xb - xa) + 8, 50), 8, 8)
+        p.drawRect(QRectF(xa - 4, 24, max(1, xb - xa) + 8, 50))
         # ruler
         p.setFont(theme.font(11, tabular=True))
         step = next((s for s in (1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 2500, 5000, 10000, 25000, 50000) if s / n * w > 64), n)
@@ -78,7 +78,7 @@ class Timeline(QWidget):
         for x, s in ((xa, 1), (xb, -1)):
             p.setPen(Qt.NoPen)
             p.setBrush(theme.color("text2"))
-            p.drawRoundedRect(QRectF(x - (4 if s > 0 else 0), 24, 4, 50), 1.5, 1.5)
+            p.drawRoundedRect(QRectF(x - (4 if s > 0 else 0), 24, 4, 50), 0, 0)
         x = float(self._x(self.st.frame))
         p.setPen(QPen(theme.color("text"), 1.5))
         p.drawLine(QPointF(x, 20), QPointF(x, 78))

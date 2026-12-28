@@ -1,6 +1,6 @@
-"""Run the whole workflow through the packaged app: import, solve, select, depth, export, then open the window.
+"""Run the whole workflow through the packaged app: import, solve, mask, depth, scene, export, then open the window.
 
-uv run python scripts/check_package.py [--models]     --models downloads the two AI models (284 MB) when they are missing
+uv run python scripts/check_package.py [--light] [--exe <installed copy>]
 """
 
 import argparse
@@ -14,18 +14,21 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-EXE = {"win32": "dist/VFX Studio/VFX Studio.exe", "darwin": "dist/VFX Studio.app/Contents/MacOS/VFX Studio"}.get(sys.platform, "dist/VFX Studio/VFX Studio")
+
+
+def built(name: str) -> Path:
+    return ROOT / "dist" / {"win32": f"{name}/{name}.exe", "darwin": f"{name}.app/Contents/MacOS/{name}"}.get(sys.platform, f"{name}/{name}")
 
 
 def main() -> None:
     from studio.jobs.services import apply_result
     from studio.storage.project import Project
     a = argparse.ArgumentParser()
-    a.add_argument("--models", action="store_true")
+    a.add_argument("--light", action="store_true")
     a.add_argument("--home", type=Path, help="data folder to use instead of a new empty one")
-    a.add_argument("--exe", type=Path, default=ROOT / EXE, help="an installed copy to check instead of dist/")
+    a.add_argument("--exe", type=Path, help="an installed copy to check instead of dist/")
     a = a.parse_args()
-    exe = str(a.exe)
+    exe = str(a.exe or built("VFX Studio Light" if a.light else "VFX Studio"))
     tmp = Path(tempfile.mkdtemp())
     home = a.home or tmp / "home"
     # A minimal PATH proves that the package brings what it needs, FFmpeg included.
@@ -68,11 +71,20 @@ def main() -> None:
         fail(f"unexpected solve: {r}")
     x = p.new_layer("wall")
     p.save()
-    if a.models:
-        for m in ("sam2.1-small", "depth-anything-v2-small"):
-            job("download_model", {"model": m})
-        job("depth", {"preset": "preview"})
+    job("depth", {"preset": "preview"})
     job("mask_predict", {"layer": x.id, "frame": 45, "points": [[0.5, 0.5, 1]], "box": None, "engine": "auto"})
+    m = p.path("cache", "preview", f"{x.id}.png")
+    key = p.path("masks", x.id, "key", "000045.png")
+    key.parent.mkdir(parents=True, exist_ok=True)
+    key.write_bytes(m.read_bytes())
+    p.data["range"] = [30, 60]
+    p.save()
+    if job("mask_propagate", {"layer": x.id})["propagation"]["engine"] != "edgetam":
+        fail("The mask model did not come with the package")
+    p.data["range"] = None
+    p.save()
+    n = job("build_scene", {"preset": "preview", "views": 8})["model"]["facts"]["count"]
+    sys.stdout.write(f"scene: {n} objects\n")
     job("export", {})
     w.stdin.write('{"quit": true}\n')
     w.stdin.flush()

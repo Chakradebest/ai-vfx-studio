@@ -10,10 +10,10 @@ import cv2
 import numpy as np
 import pytest
 
+from studio.ai.models import is_installed
 from studio.compositing.matte import MaskFiles, mask_size
 from studio.core.errors import Cancelled, StudioError
 from studio.diagnostics.synthetic import object_mask
-from studio.gpu.models import is_installed
 from studio.jobs.context import JobContext
 from studio.jobs.services import JOBS, apply_result, load_media
 from studio.media.images import read_exr, read_gray
@@ -52,7 +52,7 @@ def test_classic_masks_follow_the_object(solved):
     f = MaskFiles(p, lid)
     assert len(f.frames()) == 60
     for n in (0, 15, 45, 59):
-        assert iou(f.read(n), cv2.resize(object_mask(sc, n, "wall"), mask_size(p.media), interpolation=cv2.INTER_NEAREST)) > 0.84  # SAM reaches 0.97 here
+        assert iou(f.read(n), cv2.resize(object_mask(sc, n, "wall"), mask_size(p.media), interpolation=cv2.INTER_NEAREST)) > 0.84  # the AI models reach 0.97 here
 
 
 def test_correction_wins_and_cancel_resumes(solved):
@@ -170,20 +170,27 @@ def test_source_footage_is_never_changed(solved):
 
 
 @pytest.mark.models
-def test_sam_and_depth(solved, tmp_path):
-    if not (is_installed("sam2.1-small") and is_installed("depth-anything-v2-small")):
-        pytest.skip("models are not downloaded")
+def test_ai_masks_and_depth(solved, tmp_path):
+    if not (is_installed("edgetam") and is_installed("depth-anything-v2-small")):
+        pytest.skip("the models are not there: scripts/fetch_models.py")
     p, sc, lid = solved
     gt = lambda n: cv2.resize(object_mask(sc, n, "wall"), mask_size(p.media), interpolation=cv2.INTER_NEAREST)  # noqa: E731
     x = p.new_layer("SAM wall")
     ys, xs = np.nonzero(gt(30))
     h, w = gt(30).shape
-    r = do(p, "mask_predict", {"layer": x.id, "frame": 30, "engine": "sam2.1-small", "points": [[xs.mean() / w, ys.mean() / h, 1]], "box": None})
+    r = do(p, "mask_predict", {"layer": x.id, "frame": 30, "engine": "edgetam", "points": [[xs.mean() / w, ys.mean() / h, 1]], "box": None})
     m = read_gray(r["preview"]["path"])
     assert iou(m, gt(30)) > 0.9
     MaskFiles(p, x.id).write(30, m, key=True)
-    do(p, "mask_propagate", {"layer": x.id, "engine": "sam2.1-small"})
-    assert min(iou(MaskFiles(p, x.id).read(n), gt(n)) for n in (0, 15, 45, 59)) > 0.9
+    # A second layer goes along in the same pass, and starts on another frame.
+    crate = lambda n: cv2.resize(object_mask(sc, n, "crate"), mask_size(p.media), interpolation=cv2.INTER_NEAREST)  # noqa: E731
+    y = p.new_layer("AI crate")
+    MaskFiles(p, y.id).write(36, crate(36), key=True)
+    do(p, "mask_propagate", {"layers": [x.id, y.id], "engine": "edgetam"})
+    assert min(iou(MaskFiles(p, x.id).read(n), gt(n)) for n in (0, 15, 45, 59)) > 0.95
+    assert min(iou(MaskFiles(p, y.id).read(n), crate(n)) for n in (24, 40, 59)) > 0.85
+    assert (MaskFiles(p, y.id).read(0) > 127).mean() < 0.004, "the crate is not in the picture yet"
+    p.data["layers"] = [q for q in p.data["layers"] if q["id"] != y.id]
     d = do(p, "depth", {"preset": "preview"})["depth"]["meta"]
     assert d["aligned"] and d["relative_error"] < 0.1
     do(p, "export", {"target": str(tmp_path / "o")})
@@ -197,9 +204,10 @@ def test_sam_and_depth(solved, tmp_path):
 
 
 def test_missing_ai_is_explained(solved, monkeypatch):
-    import studio.gpu.models as gm
+    import studio.ai.models as gm
     p, _, _ = solved
     monkeypatch.setattr(gm, "models_dir", lambda: Path("nowhere"))
+    monkeypatch.setattr(gm, "BUNDLED", Path("nowhere"))
     with pytest.raises(StudioError) as e:
         do(p, "depth")
     assert e.value.code == "model_missing" and "MB" in e.value.hint

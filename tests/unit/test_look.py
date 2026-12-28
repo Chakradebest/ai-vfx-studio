@@ -19,12 +19,12 @@ def test_every_theme_is_readable(mode):
 
 def test_preferences_survive_a_restart_and_bad_files(tmp_path, monkeypatch):
     monkeypatch.setattr(look, "_file", lambda: tmp_path / "a.json")
-    p = look.Prefs(theme="sunset", volume=20, glass={**look.GLASS, "frost": 60})
+    p = look.Prefs(theme="sunset", volume=20)
     look.save(p)
     assert look.load() == p
-    (tmp_path / "a.json").write_text(json.dumps({"theme": "gone", "volume": 900, "mode": 3, "glass": {"frost": -5}, "icon": "x"}))
+    (tmp_path / "a.json").write_text(json.dumps({"theme": "gone", "volume": 900, "mode": 3, "surface": "glass", "icon": "x"}))
     q = look.load()
-    assert (q.theme, q.volume, q.mode, q.icon, q.glass["frost"]) == ("fjord", 100, "dark", "dusk", 0)
+    assert (q.theme, q.volume, q.mode, q.icon) == ("graphite", 100, "dark", "dusk")
     (tmp_path / "a.json").write_text("not json")
     assert look.load() == look.Prefs()
 
@@ -38,16 +38,6 @@ def test_sounds_start_softly_and_stay_low():
         assert s[f > 2000].sum() < 0.01 * s.sum(), "nothing high or hissing"
 
 
-def test_glass_bends_the_edge_and_leaves_the_middle(monkeypatch):
-    from studio.app.glass import needed_tint, refract, travel_at
-    monkeypatch.setattr(look, "prefs", look.Prefs(glass={**look.GLASS, "frost": 0, "splay": 0, "dispersion": 0}))
-    img = np.dstack([np.minimum(np.arange(400), 255).astype(np.uint8)[None].repeat(200, 0)] * 3)
-    out = refract(img, 20)
-    np.testing.assert_array_equal(out[80:120, 150:240], img[80:120, 150:240])
-    assert int(out[100, 4, 0]) > int(img[100, 4, 0]) + 20, "the edge shows what lies further in"
-    c = look.roles("fjord", "dark")
-    for ground in (0, 255):
-        t = needed_tint(np.full((30, 30, 3), ground, np.uint8), c, ("text", "text2"), 0.3)
-        assert look.contrast(c["text2"], look.mix(c["tint"], (ground,) * 3, t)) >= 4.5
-    place, speed = travel_at(0, 100, 0, 1.5)
-    assert abs(place - 100) < 0.1 and abs(speed) < 1
+def test_every_theme_looks_different():
+    seen = {(c["canvas"], c["surface"], c["accent"]) for c in (look.roles(t.id, "dark") for t in look.THEMES)}
+    assert len(seen) == len(look.THEMES)

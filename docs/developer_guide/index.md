@@ -1,7 +1,7 @@
 # Development
 
 ```powershell
-uv sync --extra ai --extra gpu
+uv sync --extra gpu && uv run python scripts/fetch_models.py
 ```
 ```powershell
 uv run pytest tests/unit
@@ -37,26 +37,24 @@ Synthetic clips are rendered once into `tests/_out`. Tests that need a GPU, mode
 GitHub Actions (`.github/workflows/build.yml`) tests every push on Windows, macOS and Linux, packages the app, and runs a whole project
 through each package. Pushing a tag such as `v0.1.0` also publishes the files with `docs/release-notes.md`.
 
-To package by hand, use the CPU build of PyTorch, in an environment of its own:
+To package by hand (set `VFX_STUDIO_EDITION=light` for the light edition):
 
 ```powershell
-uv sync --extra gpu --extra ai-cpu
+uv sync --extra gpu
+uv run --no-sync python scripts/fetch_models.py
 ```
 ```powershell
 uv run --no-sync python scripts/build_addon.py
 ```
 ```powershell
-uv run --no-sync python scripts/gpu_runtime.py
-```
-```powershell
 uv run --no-sync pyinstaller scripts/vfx_studio.spec --noconfirm
 ```
 ```powershell
-uv run --no-sync python scripts/check_package.py --models
+uv run --no-sync python scripts/check_package.py
 ```
 
 The installers come from `packaging/windows.iss` (Inno Setup) and `packaging/linux_deb.sh`. The version stands in `pyproject.toml` and
 `studio/__init__.py`.
 
-The builds contain GPL parts of FFmpeg (x264, x265), so they are GPL. The NVIDIA build of PyTorch contains proprietary libraries and is
-therefore never bundled; the app offers it as a download.
+The builds contain GPL parts of FFmpeg (x264, x265), so they are GPL. NVIDIA's proprietary libraries are
+therefore never bundled.

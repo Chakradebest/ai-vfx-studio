@@ -14,6 +14,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
+from studio import edition
 from studio.compositing.matte import MaskFiles, exclusion, mask_size
 from studio.core.errors import StudioError
 from studio.jobs.context import JobContext
@@ -33,6 +34,7 @@ def load_media(p: Project) -> tuple[dict, np.ndarray]:
 
 # ------------------------------------------------------------------ media
 def import_media(p: Project, q: dict, ctx: JobContext) -> dict:
+    from studio.calibration.autodetect import detect
     from studio.media.probe import apply_index, build_index, probe
     from studio.media.scrub import FrameServer
     src = Path(q["path"])
@@ -41,6 +43,13 @@ def import_media(p: Project, q: dict, ctx: JobContext) -> dict:
     with ctx.stage("Indexing frames"):
         index = build_index(info, ctx.progress, lambda: ctx.cancelled)
         info = apply_index(info, index)
+    flight = None
+    with ctx.stage("Recognizing the camera"):
+        try:
+            info["detected"], flight = detect(info, index["pts"])
+        except StudioError as e:  # the footage can be used without it
+            ctx.log(f"Camera recognition: {e.message}")
+            info["detected"] = {}
     copied = None
     if q.get("copy") and info["kind"] == "video":
         with ctx.stage("Copying footage"):
@@ -49,6 +58,9 @@ def import_media(p: Project, q: dict, ctx: JobContext) -> dict:
             copied = str(dst.relative_to(p.root))
     p.path("media").mkdir(exist_ok=True)
     np.savez(p.path("media", "index.npz"), **index)
+    p.path("media", "flight.npz").unlink(missing_ok=True)
+    if flight:
+        np.savez(p.path("media", "flight.npz"), **flight)
     info["relative"], info["copied"], info["proxy"] = _relative(Path(info["path"]), p.root), copied, None
     with ctx.stage("Making thumbnail"):
         srv = FrameServer(info, index["pts"], 480, 32)
@@ -57,6 +69,11 @@ def import_media(p: Project, q: dict, ctx: JobContext) -> dict:
         finally:
             srv.close()
         cv2.imencode(".jpg", cv2.cvtColor(img, cv2.COLOR_RGB2BGR))[1].tofile(p.path("media", "thumb.jpg"))
+    if edition.LIGHT and info["kind"] == "video" and max(info["width"], info["height"]) > 1920:
+        from studio.media.proxy import make_proxy as run
+        with ctx.stage("Making a small copy for smooth playback"):
+            r = run(info, index["pts"], p.path("media", "proxy.mp4"), 960, ctx.progress, lambda: ctx.cancelled)
+            info["proxy"] = {**r, "path": "media/proxy.mp4"}
     if info["vfr"]:
         ctx.warn("vfr", "This footage has a variable frame rate.",
                  "Every frame keeps its real time. The export writes a constant-rate copy for Blender.")
@@ -151,15 +168,30 @@ def solve(p: Project, q: dict, ctx: JobContext) -> dict:
         sv = Solve(p.solve_dir(sid))
         color_points(sv, info, pts)
         m, note = auto_align(sv.r, sv.centers, sv.xyz, sv.conf, meta["kind"])
+        m, metric = _measure(p, sv, pts, m, note)
     meta["track_key"] = tr["key"]
     write_json(p.solve_dir(sid) / "solve.json", meta)
     entry = {k: meta[k] for k in ("id", "label", "created", "kind", "metrics", "focal_confidence", "focal_uncertainty",
                                   "seconds", "track_key", "settings")}
-    entry.update(focal_px=meta["intrinsics"]["fx"], alignment=m.tolist(), scale_note=note["note"], metric=False, floor=note["ground"])
+    entry.update(focal_px=meta["intrinsics"]["fx"], alignment=m.tolist(), scale_note=note["note"], metric=metric, floor=note["ground"])
     if not note["ground"] and meta["kind"] in ("free", "zoom"):
         ctx.warn("no_floor", "No floor was found in this shot, so the ground in Blender is only a guess.",
                  "In Scene, pick three points on the ground and press Set as ground. Or use Place on footage in Blender.")
     return {"tracks": tr, "solve": entry}
+
+
+def _measure(p: Project, sv, pts, m: np.ndarray, note: dict) -> tuple[np.ndarray, bool]:
+    """Real size from the flight record of a drone, when there is one that fits the solved path."""
+    from studio.calibration.autodetect import real_scale
+    f = p.path("media", "flight.npz")
+    if not f.exists() or sv.meta["kind"] not in ("free", "zoom"):
+        return m, False
+    with np.load(f) as z:
+        r = real_scale(sv.centers @ m[:3, :3].T + m[:3, 3], pts[sv.frames] - pts[0], {"time": z["time"], "track": z["track"]})
+    if r is None:
+        return m, False
+    note["note"] = f"Real size, measured from the drone's flight record. About ±{max(1, round(100 * r['uncertainty']))}%."
+    return np.diag([r["scale"]] * 3 + [1.0]) @ m, True
 
 
 def track_point(p: Project, q: dict, ctx: JobContext) -> dict:
@@ -229,9 +261,9 @@ def mask_propagate(p: Project, q: dict, ctx: JobContext) -> dict:
     from studio.segmentation.propagate import propagate
     info, pts = load_media(p)
     a, b = p.frame_range
-    r = propagate(p, q["layer"], info, pts, a, b, q.get("engine", "auto"), q.get("step"), ctx)
-    x = p.layer(q["layer"])
-    return {"layer": {"id": x.id, "engine": x.engine, "keyframes": MaskFiles(p, x.id).keys()}, "propagation": r}
+    ids = q["layers"] if q.get("layers") else [q["layer"]]
+    r = propagate(p, ids, info, pts, a, b, q.get("engine", "auto"), q.get("step"), ctx)
+    return {"layers": [{"id": k, "engine": r["engine"], "keyframes": MaskFiles(p, k).keys()} for k in r["layers"]], "propagation": r}
 
 
 # ------------------------------------------------------------------ depth
@@ -239,9 +271,11 @@ def depth(p: Project, q: dict, ctx: JobContext) -> dict:
     from studio.depth.estimator import run_depth
     info, pts = load_media(p)
     a, b = p.frame_range
-    model, preset = q.get("model") or p.data["depth"]["model"], q.get("preset", "balanced")
+    model, preset = q.get("model") or p.data["depth"]["model"], q.get("preset", edition.QUALITY)
     rel = f"cache/depth/{p.stage_key('depth', {'model': model, 'preset': preset})}"
-    r = run_depth(info, pts, a, b, p.path(rel), model, preset, ctx)
+    from studio.tracking.solver import Solve
+    sv = Solve(p.solve_dir(p.data["active_solve"])) if p.data["active_solve"] else None
+    r = run_depth(info, pts, a, b, p.path(rel), model, preset, ctx, solve=sv)
     if p.data["active_solve"]:
         r = align_depth(p, {"folder": rel}, ctx)["depth"]["meta"]
     return {"depth": {"active": rel, "model": model, "meta": r}}
@@ -260,6 +294,44 @@ def align_depth(p: Project, q: dict, ctx: JobContext) -> dict:
     return {"depth": {"active": rel, "model": r["model"], "meta": r}}
 
 
+# ------------------------------------------------------------------ scene model
+def _scene(p: Project):
+    from studio.tracking.solver import Solve
+    if not p.data["active_solve"]:
+        raise StudioError("no_solve", "The camera has to be solved first.", "Run Track and solve.")
+    return Solve(p.solve_dir(p.data["active_solve"])), np.array(p.data["alignment"]) if p.data["alignment"] else np.eye(4)
+
+
+def build_scene(p: Project, q: dict, ctx: JobContext) -> dict:
+    """Reconstruct everything the camera saw as separate, named, textured objects."""
+    from studio.scene.build import build
+    info, pts = load_media(p)
+    s, a = _scene(p)
+    rel = f"cache/model/{uuid.uuid4().hex[:10]}"
+    r = build(info, pts, s, a, p.path(rel), q.get("preset", edition.QUALITY), ctx, p.data["depth"]["model"], q.get("views"))
+    old = (p.data.get("model") or {}).get("active")
+    return {"model": {"active": rel, "replaces": old, "facts": r}}
+
+
+def mask_object(p: Project, q: dict, ctx: JobContext) -> dict:
+    """Start a mask layer from an object of the scene model."""
+    from studio.media.images import write_png
+    from studio.scene.build import spots
+    info, _ = load_media(p)
+    s, a = _scene(p)
+    with ctx.stage("Finding the object"):
+        lo, hi = max(p.frame_range[0], int(s.frames[0])), min(p.frame_range[1], int(s.frames[-1]))
+        f, box, points = spots(p.path(p.data["model"]["active"]), s, a, info, q["object"], lo, hi)
+        eng = engine_for(p.data.get("mask_engine", "auto"))
+        m = eng.predict(_frame_rgb(p, f), points, box)
+    if not m.any():
+        raise StudioError("nothing_selected", "The object could not be outlined.", "Click it yourself in Masking.")
+    d = p.path("cache", "preview", f"{q['layer']}.png")
+    d.parent.mkdir(parents=True, exist_ok=True)
+    write_png(d, m)
+    return {"preview": {"layer": q["layer"], "frame": f, "path": str(d), "engine": eng.id}}
+
+
 # ------------------------------------------------------------------ output
 def export(p: Project, q: dict, ctx: JobContext) -> dict:
     from studio.export.exporter import export_scene
@@ -270,22 +342,15 @@ def export(p: Project, q: dict, ctx: JobContext) -> dict:
             align_depth(p, {}, ctx)
     man = export_scene(p, target, ctx)
     return {"export": {"path": str(target), "frames": man["timing"]["frame_count"], "masks": len(man["masks"]),
-                       "occluders": len(man["occluders"]), "depth": bool(man["depth"]), "points": (man["points"] or {}).get("count", 0)}}
+                       "occluders": len(man["occluders"]), "depth": bool(man["depth"]), "model": (man["model"] or {}).get("count", 0), "points": (man["points"] or {}).get("count", 0)}}
 
 
 def download_model(p: Project | None, q: dict, ctx: JobContext) -> dict:
-    from studio.gpu.models import download
+    from studio.ai.models import download
     with ctx.stage("Downloading model"):
         download(q["model"], lambda f, m: ctx.progress(f, m), lambda: ctx.cancelled)
     _engines.clear()
     return {"model": q["model"]}
-
-
-def download_gpu(p: Project | None, q: dict, ctx: JobContext) -> dict:
-    from studio.gpu.runtime import download
-    with ctx.stage("Downloading GPU support"):
-        download(lambda f, m: ctx.progress(f, m), lambda: ctx.cancelled)
-    return {"gpu_runtime": True}
 
 
 def install_addon(p: Project | None, q: dict, ctx: JobContext) -> dict:
@@ -308,11 +373,12 @@ def benchmark(p: Project | None, q: dict, ctx: JobContext) -> dict:
 
 def auto(p: Project, q: dict, ctx: JobContext) -> dict:
     """One click from footage to a scene ready for masking: track, solve and, when the model is there, depth."""
-    from studio.gpu.models import ai_runtime, is_installed
+    from studio.ai.models import is_installed
+    from studio.ai.runtime import available
     out = solve(p, q, ctx)
     apply_result(p, out, save=False)
     if q.get("depth", True) and out["solve"]["kind"] in ("free", "zoom"):
-        if ai_runtime()["torch"] and is_installed(p.data["depth"]["model"]):
+        if available() and is_installed(p.data["depth"]["model"]):
             out.update(depth(p, {}, ctx))
         else:
             ctx.warn("depth_skipped", "Depth was skipped because its model is not installed.", "Download it in Diagnostics. Masks work without it.")
@@ -320,7 +386,7 @@ def auto(p: Project, q: dict, ctx: JobContext) -> dict:
 
 
 JOBS = {f.__name__: f for f in (import_media, make_proxy, track, solve, track_point, mask_predict, mask_suggest, mask_propagate,
-                                depth, align_depth, export, download_model, download_gpu, install_addon, benchmark, auto)}
+                                depth, align_depth, build_scene, mask_object, export, download_model, install_addon, benchmark, auto)}
 
 
 def apply_result(p: Project, r: dict, save: bool = True) -> None:
@@ -330,6 +396,7 @@ def apply_result(p: Project, r: dict, save: bool = True) -> None:
         d["media"], d["range"] = r["media"], None
         d["solves"], d["active_solve"], d["alignment"] = [], None, None
         d["depth"]["active"] = None
+        d["model"] = {"active": None}
         d["track_edits"] = {"disabled": [], "added": []}
     if "proxy" in r:
         d["media"]["proxy"] = r["proxy"]
@@ -343,12 +410,19 @@ def apply_result(p: Project, r: dict, save: bool = True) -> None:
         activate_solve(p, r["solve"]["id"])
     if "point" in r:
         d["track_edits"]["added"].append(r["point"])
-    if "layer" in r:
-        x = p.layer(r["layer"]["id"])
-        x.engine, x.keyframes = r["layer"]["engine"], r["layer"]["keyframes"]
+    for y in r.get("layers", []):
+        x = p.layer(y["id"])
+        x.engine, x.keyframes = y["engine"], y["keyframes"]
         p.put_layer(x)
     if "depth" in r:
         d["depth"].update(active=r["depth"]["active"], model=r["depth"]["model"])
+    if isinstance(r.get("model"), dict):
+        old = r["model"].get("replaces")
+        d["model"] = {"active": r["model"]["active"]}
+        if "model" not in d["export"]["include"]:  # projects from before 0.2
+            d["export"]["include"].append("model")
+        if old and old != r["model"]["active"] and old.startswith("cache/model/"):
+            shutil.rmtree(p.path(old), ignore_errors=True)
     if save:
         p.save()
 

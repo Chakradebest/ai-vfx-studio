@@ -20,25 +20,39 @@ FOLDER = Path(__file__).resolve().parents[2] / "assets" / "help"
 GUIDE = "https://github.com/Chakradebest/ai-vfx-studio/blob/main/docs/user_guide/index.md"
 
 STEPS = (
-    ("Start a project", "Press New project from footage, choose your video, then a folder for the project. Your video is never changed.", "home"),
-    ("Track the camera", "Press Track and solve. \"Good solve\" in green means you can go on.", "tracking"),
-    ("Check the scene (optional)", "See the camera path and the 3D points. Set a known distance if you need real sizes.", "scene"),
-    ("Mask what stands in front (optional)", "Click the real object that should hide your 3D object, press Use this mask, then Propagate through the clip.", "masking"),
+    ("Start a project", "Press New project from footage, choose your video, then a folder for the project. Your video is never changed. The app recognizes the camera by itself.", "home"),
+    ("Track the camera", "Press Track and solve. \"Good solve\" in green means you can go on. There is nothing to set: lens, distortion and rolling shutter are measured.", "tracking"),
+    ("Build the 3D scene (optional)", "Press Build scene. You get a 3D model of the place in which every object is separate and has a name, and a map that shows where everything is.", "scene"),
+    ("Mask what stands in front (optional)", "Choose the object in Scene and press Make a mask, or click it in Masking. Press Use this mask, then Propagate through the clip.", "masking"),
+    ("Estimate depth (optional)", "Only for fog, focus effects or rough cover against many surfaces. For clean edges, masks are better.", "depth"),
     ("Export", "Press Export. Blender opens the file scene.json in that folder.", "export"),
 )
-BLENDER = ("1. Press the button below once. Close Blender first.\n"
+BLENDER = ("1. Press the button below once, and again after every update of this app. Close Blender first.\n"
            "2. Open Blender, move the mouse over the 3D view and press N. Open the VFX Studio tab.\n"
            "3. Press Import project and choose scene.json from your export folder.\n"
            "4. Press Numpad 0 to look through the solved camera.\n"
            "5. Add an object with Shift+A. Press Place on footage in the VFX Studio tab and click the spot where it should stand.\n"
-           "6. Press Space to play and F12 to render a frame. Ctrl+F12 renders the whole shot.")
+           "6. Press Add shadow on the ground, and turn your light until the shadows match.\n"
+           "7. Press Space to play and F12 to render a frame. Ctrl+F12 renders the whole shot.")
+SCENE = ("Import the scene, in the same tab, brings in the 3D model: one mesh for every building, tree, piece of furniture and so on, with the picture of your video on it.\n"
+         "In renders: Visible shows it. Hides what is behind it and Catches shadows keep it invisible, but let your objects interact with the real place.\n"
+         "Lit by my lamps: off, the scene looks as filmed. On, your lamps light it, for example for a night version.\n"
+         "Place on footage is more exact once the scene is there, because objects then stand on the real surface.")
+SCENE_TIPS = ("Move around the place while filming. What the camera never saw cannot be built; such ground is filled in and named Filled ground.\n"
+              "Names are a first guess of the AI. Rename an object with a double-click. Join parts that belong together: hold Ctrl, choose them, press Join.\n"
+              "Moving cars and people do not become part of the model.\n"
+              "Real sizes: under Ground, origin and size, pick two points and enter their distance. Drone clips with a flight record get their real size by themselves.")
 PROBLEMS = (
     ("Poor solve", "Set Quality to High and solve again. In Tracking, press R and draw around moving cars or people so they are ignored."),
     ("Insufficient parallax", "The camera only turned in place. Film again while moving sideways or around things."),
     ("The object slides in Blender", "It is probably at the wrong distance. Select it, press Place on footage and click the surface it should stand on. "
      "If it still slides, look for red bars in the Tracking timeline: those frames are uncertain."),
-    ("No floor was found", "The ground in Blender is then a guess. In Scene, pick three points on the ground and press Set as ground, or always use Place on footage."),
+    ("No floor was found", "The ground in Blender is then a guess. In Scene, open Ground, origin and size, pick three points on the ground and press Set as ground, or always use Place on footage."),
+    ("The mask loses the object", "Go to that frame, correct it with the brush or a click, and propagate again. Your corrections always win."),
     ("A mask covers the wrong thing", "In Masking, change Order under Depth order. In Blender, change the layer's distance under Occlusion."),
+    ("Masks or depth are slow", "Open System. It says whether AI runs on your graphics card. After a driver update, press Check the graphics card again. "
+     "On a small laptop choose the Preview quality, and Every second frame for masks."),
+    ("The scene has holes or bent surfaces", "Those places were seen from too few sides. Choose Detailed, or film more slowly around them."),
     ("There is no VFX Studio tab in Blender", "Restart Blender after installing the add-on, then press N with the mouse over the 3D view."),
 )
 
@@ -188,7 +202,7 @@ class Player(QWidget):
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
         r = QRectF(self.rect())
         clip = QPainterPath()
-        clip.addRoundedRect(r, 14, 14)
+        clip.addRect(r)
         p.setClipPath(clip)
         p.fillRect(r, theme.stage("well"))
         if self.error:
@@ -217,12 +231,12 @@ def clock(t: float) -> str:
 
 class HelpPage(Panel):
     def __init__(self, st, win):
-        super().__init__()
+        super().__init__(page=True)
         self.st, self.win = st, win
         self.setAlignment(Qt.AlignHCenter)
         self.body.setMaximumWidth(900)
         self.v.setContentsMargins(24, 24, 24, 32)
-        self.add(label("Help", "title"), label("Watch the tutorial, or follow the steps below it.", "label"))
+        self.add(label("Help", "title"), label("Watch the tutorial, jump to a chapter, or follow the steps in writing below.", "label"))
         self.player = Player(FOLDER / "tutorial.mp4")
         self.add(self.player)
         self.b_play = tool("play", "Play or pause", self.player.toggle)
@@ -262,6 +276,10 @@ class HelpPage(Panel):
                  row(self.b_addon, button("Show the add-on file", lambda: win.export._addon(), icon="package-open"), None),
                  label("The button uses your newest Blender, 4.2 or later. For another one, choose Edit, Preferences, Add-ons, Install from Disk in Blender, "
                        "and pick the file that Show the add-on file opens.", "hint", wrap=True))
+        self.section("The reconstructed scene in Blender")
+        self.add(label(SCENE, "label", wrap=True))
+        self.section("Good to know about scenes")
+        self.add(label(SCENE_TIPS, "label", wrap=True))
         self.section("When something goes wrong")
         for name, text in PROBLEMS:
             self.add(label(f"{name}\n{text}", wrap=True))

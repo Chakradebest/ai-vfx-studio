@@ -162,6 +162,42 @@ def test_still_objects_stay_locked_to_the_footage(export, exe, tmp_path):
     assert np.median(e[:, 2]) < 0.6 and e[:, 2].max() < 2.0, e[e[:, 2] > 1.5]
 
 
+@pytest.fixture(scope="module")
+def modelled(tmp_path_factory):
+    from studio.ai.models import is_installed
+    if not is_installed("depth-anything-v2-small"):
+        pytest.skip("the models are not there: scripts/fetch_models.py")
+    import build_addon
+    build_addon.sync_schema()
+    p = Project.create(tmp_path_factory.mktemp("bm"), "model")
+    p.data["export"]["include"] = ["camera", "points", "model"]
+    for job, q in (("import_media", {"path": str(clip("walk", 60)[0])}), ("solve", {}), ("build_scene", {"preset": "preview", "views": 9}), ("export", {})):
+        apply_result(p, JOBS[job](p, q, JobContext()))
+    return p.path("exports", "blender")
+
+
+@pytest.mark.parametrize("exe", blenders(), ids=lambda p: p.parent.name)
+def test_the_reconstructed_scene_arrives_in_place(modelled, exe, tmp_path):
+    out = tmp_path / "m.json"
+    subprocess.run([str(exe), "-b", "--factory-startup", "--python", str(ROOT / "tests/blender/run_model.py"), "--", str(ROOT / "blender_addon"), str(modelled / "scene.json"), str(out)],
+                   check=True, capture_output=True, timeout=300)
+    r = json.loads(out.read_text())
+    assert r["ok"], r.get("error")
+    man = json.loads((modelled / "scene.json").read_text())
+    desc = json.loads((modelled / man["model"]["objects"]).read_text(encoding="utf-8"))["objects"]
+    with np.load(modelled / man["model"]["file"]) as z:
+        v, f, owner = z["vertices"], z["faces"], z["owner"]
+    assert r["automatic"] == 0 and len(r["objects"]) == len(desc) == man["model"]["count"]
+    assert sum(o[2] for o in r["objects"].values()) == len(f), "every triangle arrives"
+    for e in desc:
+        lo, hi, n, _ = r["objects"][e["name"]]
+        p = v[np.unique(f[owner == e["index"]])]
+        np.testing.assert_allclose([lo, hi], [p.min(0), p.max(0)], atol=1e-3)
+        assert n == (owner == e["index"]).sum()
+    assert r["images"] > 0 and r["again"] and r["kept_name"] and r["holdout"] and r["shadows"] and r["off"]
+    assert r["placed"] == "model" and r["gap"] < 0.25
+
+
 @pytest.mark.parametrize("exe", blenders(), ids=lambda p: p.parent.name)
 def test_extension_package_is_valid(exe, tmp_path):
     import build_addon

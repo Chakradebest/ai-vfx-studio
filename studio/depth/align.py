@@ -7,6 +7,8 @@ The remaining error against those points is reported as the confidence of the fr
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
+
 import cv2
 import numpy as np
 
@@ -15,8 +17,10 @@ from studio.tracking.solver import UNSOLVED, Solve
 
 def sample(img: np.ndarray, uv: np.ndarray, width: int, height: int) -> np.ndarray:
     h, w = img.shape
-    m = (uv * [w / width, h / height] - 0.5).astype(np.float32).reshape(-1, 1, 2)
-    return cv2.remap(img.astype(np.float32), m[..., 0], m[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).ravel()
+    m = (uv * [w / width, h / height] - 0.5).astype(np.float32)
+    n = len(m)
+    m = np.concatenate([m, np.zeros((-n % 1024, 2), np.float32)]).reshape(-1, 1024, 2)  # OpenCV allows at most 32,767 rows
+    return cv2.remap(img.astype(np.float32), m[..., 0], m[..., 1], cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE).ravel()[:n]
 
 
 def visible_points(solve: Solve, i: int, width: int, height: int, min_conf: float = 0.2):
@@ -52,22 +56,27 @@ def fit_frame(pred: np.ndarray, uv: np.ndarray, z: np.ndarray, width: int, heigh
     return float(a), float(b), float(np.median(np.abs(r)))
 
 
-def fit_clip(solve: Solve, frames: np.ndarray, load, width: int, height: int, smooth: float = 6.0) -> dict:
-    """Fit every frame, then smooth a and b over time so aligned depth does not flicker."""
+def fit_clip(solve: Solve, frames: np.ndarray, load, width: int, height: int, smooth: float = 6.0, known: dict | None = None) -> dict:
+    """Fit every frame, then smooth a and b over time so aligned depth does not flicker. known holds fits that were made earlier."""
     n = len(frames)
     a, b, err = np.full(n, np.nan), np.full(n, np.nan), np.full(n, np.nan)
     if solve.meta["kind"] in ("free", "zoom"):
-        for j, f in enumerate(frames):
-            i = solve.index(int(f))
-            if solve.status[i] == UNSOLVED:
-                continue
-            pred = load(int(f))
+        def one(j: int):
+            if known and int(frames[j]) in known:
+                return known[int(frames[j])]
+            i = solve.index(int(frames[j]))
+            pred = None if solve.status[i] == UNSOLVED else load(int(frames[j]))
             if pred is None:
-                continue
+                return None
             _, uv, z = visible_points(solve, i, width, height)
-            r = fit_frame(pred, uv, z, width, height)
-            if r:
-                a[j], b[j], err[j] = r
+            return fit_frame(pred, uv, z, width, height)
+
+        with ThreadPoolExecutor(6) as pool:
+            for k in range(0, n, 48):  # small groups keep cancellation quick
+                part = range(k, min(n, k + 48))
+                for j, r in zip(part, pool.map(one, part)):
+                    if r:
+                        a[j], b[j], err[j] = r
     ok = np.isfinite(a)
     if ok.sum() == 0:
         return {"frames": frames, "a": a, "b": b, "error": err, "aligned": False}

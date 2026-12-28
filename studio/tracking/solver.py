@@ -30,6 +30,7 @@ STATUS_NAMES = {KEYFRAME: "keyframe", SOLVED: "solved", INTERPOLATED: "interpola
 class SolveSettings:
     focal_mode: str = "auto"  # auto: estimate, approx: start from the given value and refine, fixed, zoom: changes over time
     focal_px: float | None = None
+    focal_hint: float | None = None  # read from the picture; a starting point and the answer when the footage cannot tell
     distortion: str = "auto"  # auto, none, radial, full
     known_distortion: tuple | None = None  # (k1, k2, p1, p2) from a calibration profile, kept fixed
     refine_principal_point: bool = False
@@ -53,6 +54,8 @@ def camera_settings(cam: dict, width: int, media: dict) -> dict:
         out["focal_px"] = focal_mm_to_px(float(cam["focal_mm"]), sensor, width)
     elif mode == "auto" and media.get("focal_35mm"):
         out["focal_mode"], out["focal_px"] = "approx", focal_mm_to_px(media["focal_35mm"], 36.0, width)
+    elif mode == "auto" and media.get("detected", {}).get("lens"):
+        out["focal_hint"] = media["detected"]["lens"]["focal_px"]
     elif mode in ("fixed", "approx"):
         raise StudioError("focal_needed", "Enter the focal length, or choose automatic estimation.")
     if cam.get("known_distortion"):
@@ -458,7 +461,7 @@ def _apply_profile(rec, s: SolveSettings, width: int, profile, ctx: JobContext) 
     """Use the measured focal length if the footage pins it down, otherwise a normal lens within the supported range."""
     f, unc, lo, hi = profile
     wide_open = unc > 0.12
-    prior = s.focal_px or 0.96 * width  # about 35 mm full frame
+    prior = s.focal_px or s.focal_hint or 0.96 * width  # about 35 mm full frame
     if np.isnan(f):
         f = prior
         ctx.warn("unreliable_solve", "The tracked points do not agree on one realistic lens, so this solve is unreliable.",
@@ -656,7 +659,7 @@ def solve(st: TrackStore, info: dict, pts: np.ndarray, first: int, last: int, s:
     ratio = motion["homography_ratio"]
     static = path < 0.004 * w or motion["max_move_px"] < 0.0025 * w
     tripod_like = static or (ratio is not None and ratio > 0.93)
-    f_guess = s.focal_px or 1.2 * max(w, h) * 0.8
+    f_guess = s.focal_px or s.focal_hint or 1.2 * max(w, h) * 0.8
     fixed = s.focal_mode == "fixed"
     if s.motion == "tripod" or (s.motion == "auto" and tripod_like and s.focal_mode != "zoom"):
         with ctx.stage("Solving rotation"):

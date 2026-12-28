@@ -5,7 +5,11 @@
 | Windows or macOS blocks the app | The builds are not signed. Windows: More info, Run anyway. macOS: System Settings, Privacy & Security, Open Anyway |
 | The window does not open on Linux | Install the Qt libraries listed in [installation.md](installation.md) |
 | Video problems | Set `VFX_STUDIO_FFMPEG` to another FFmpeg 5.1 or later |
-| Wrong or empty masks or depth on a Mac | Start the studio with `VFX_STUDIO_MPS=0` to use the CPU, and please report it |
+| Masks or depth are slow | *System* says whether AI runs on the graphics card. After a driver update press *Check the graphics card again*. Choose *Preview*, or *Every second frame* for masks |
+| Wrong or empty masks or depth | Start the studio with `VFX_STUDIO_AI=cpu` to use the processor, and please report it |
+| The 3D model has holes or bent surfaces | Those places were seen from too few sides. Choose *Detailed*, or film slowly around them |
+| Objects have wrong names, or one object came in parts | Names are guesses. Double-click to rename; choose parts with Ctrl and press *Join* |
+| "A scene can only be built when the camera moved" | The shot was solved as a tripod shot. Distances need sideways movement |
 | Poor or failed solve | Exclude moving people and cars (area tool, or a mask layer with *Ignore when tracking*). Try *High quality*, then *Enhance contrast*. Enter the focal length if you know it |
 | "Insufficient parallax" | The camera turned but did not travel. The tripod solve is right for that. For depth, film with sideways movement |
 | "This camera move fits any focal length from…" | Moving straight ahead hides the focal length. Enter it under Tracking, Camera |

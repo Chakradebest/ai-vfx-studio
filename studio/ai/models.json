@@ -1,0 +1,148 @@
+{
+ "edgetam": {
+  "task": "segmentation",
+  "title": "EdgeTAM",
+  "note": "Fast and accurate. The best choice for almost every shot.",
+  "license": "Apache-2.0",
+  "page": "https://huggingface.co/yonigozlan/EdgeTAM-hf",
+  "files": {
+   "encode.onnx": [
+    9982790,
+    "f7afdf3afcb49a5b645c3b86b8e90444720bd66bf627c92d1ab9100b0757050e"
+   ],
+   "prompt.onnx": [
+    8317865,
+    "128af3e5dfb2fcb1396b22c20b06f9918ad73e7b168fc9fd93350562acc201a2"
+   ],
+   "start.onnx": [
+    11102924,
+    "eb423cb97946aed9a4f3188daaa12011034a9e3361f512585453970c1b0c1c63"
+   ],
+   "step.onnx": [
+    26546763,
+    "05fe1135ade27b08ada86181393341617d848233fa69dab144dad3d0ddb50674"
+   ]
+  },
+  "included": true
+ },
+ "sam2.1-small": {
+  "task": "segmentation",
+  "title": "SAM 2.1 Small",
+  "note": "For difficult outlines and long occlusions. Several times slower.",
+  "license": "Apache-2.0",
+  "page": "https://huggingface.co/facebook/sam2.1-hiera-small",
+  "files": {
+   "encode.onnx": [
+    69132209,
+    "f89e49ff267f98b5a2eedfe75a6fb82515e6dd2c6ce7046a1015e8fff0040e1d"
+   ],
+   "prompt.onnx": [
+    8317752,
+    "bf5428c32bd29b5bedbf6ac1f2e10c5fadf8bd72b0bd6bc126d31d7eff879dfd"
+   ],
+   "start.onnx": [
+    10520410,
+    "c481e2840dda58ce8616405f7643b81bf696ff4021a36d3dee27e45c8928d998"
+   ],
+   "step.onnx": [
+    30145915,
+    "0c494bd102e3977aac7a5b5984801d70565c1bd99c26151fa8f124ff429a0305"
+   ]
+  },
+  "included": false
+ },
+ "sam2.1-base-plus": {
+  "task": "segmentation",
+  "title": "SAM 2.1 Base+",
+  "note": "The most careful outlines, and the slowest.",
+  "license": "Apache-2.0",
+  "page": "https://huggingface.co/facebook/sam2.1-hiera-base-plus",
+  "files": {
+   "encode.onnx": [
+    138937695,
+    "c5011ef76bf88f0078c84abe5e1cfcc04684b2120b84deec34257bdebe2f080b"
+   ],
+   "prompt.onnx": [
+    8317752,
+    "82cfd371a0aaf549774ce6bbbd434a5bfc90f88a0b9e60065d285507a3aed213"
+   ],
+   "start.onnx": [
+    10520410,
+    "8562cf99a3021e41b07b9d46de40deb4ed1bed7f96eb2a4850057a97261627d3"
+   ],
+   "step.onnx": [
+    30145915,
+    "5611592a9a70230ae03a9ff9f3538e7f14836d6d6497f23b9eadb338a8464e1a"
+   ]
+  },
+  "included": false
+ },
+ "sam2.1-tiny": {
+  "task": "segmentation",
+  "title": "SAM 2.1 Tiny",
+  "note": "Slightly faster than Small.",
+  "license": "Apache-2.0",
+  "page": "https://huggingface.co/facebook/sam2.1-hiera-tiny",
+  "files": {
+   "encode.onnx": [
+    54825581,
+    "6eac44ffa01877000e7fd2561a214fcf4c1ca7b3ddbb8f9ac57d9f9354e39b33"
+   ],
+   "prompt.onnx": [
+    8317752,
+    "53b13b0a4c12cd58663a510f48a1c9710ac5157ead20bc2976e34dccde22bd83"
+   ],
+   "start.onnx": [
+    10520410,
+    "43e38ca7e3c5cff2998e4e0f28850c9d37465adfe69e0e7fb3b1346aaec51442"
+   ],
+   "step.onnx": [
+    30145915,
+    "ff74379ed2e48e3b4e0b37afae2c50c140dd8e39e147b4df9679bed21432cf91"
+   ]
+  },
+  "included": false
+ },
+ "depth-anything-v2-small": {
+  "task": "depth",
+  "title": "Depth Anything V2 Small",
+  "note": "Which surfaces are nearer, with sharp edges. The studio turns it into distances with the camera solve.",
+  "license": "Apache-2.0",
+  "page": "https://huggingface.co/depth-anything/Depth-Anything-V2-Small-hf",
+  "files": {
+   "model.onnx": [
+    49539370,
+    "0fc602481e5319f0e50ec26bf41a31aafd4425744c32b79c35154f52cf641279"
+   ]
+  },
+  "included": true
+ },
+ "depth-anything-3-small": {
+  "task": "lens",
+  "title": "Depth Anything 3 Small",
+  "note": "Recognizes the lens of a camera from the picture.",
+  "license": "Apache-2.0",
+  "page": "https://huggingface.co/depth-anything/DA3-SMALL",
+  "files": {
+   "model.onnx": [
+    52812677,
+    "a9a27df71ef398bdb25ce04ecf3900d97ddf5414a98b185981bc3873ea1b5200"
+   ]
+  },
+  "included": true
+ },
+ "upernet-convnext-tiny": {
+  "task": "kinds",
+  "title": "UPerNet ConvNeXt Tiny",
+  "note": "Names what is in a scene: building, road, tree, car, chair and 145 more.",
+  "license": "MIT",
+  "page": "https://huggingface.co/openmmlab/upernet-convnext-tiny",
+  "files": {
+   "kinds.onnx": [
+    118758602,
+    "53ec299cf022b98710466dd0fe15361dda88f43116f3bf44115ab1305481f08c"
+   ]
+  },
+  "included": true
+ }
+}

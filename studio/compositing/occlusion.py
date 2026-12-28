@@ -40,20 +40,50 @@ def layer_points(solve: Solve, files: MaskFiles, layer: MaskLayer, info: dict, m
     return np.flatnonzero((hit >= 1) & (hit > 0.6 * seen))
 
 
-def layer_distance(solve: Solve, idx: np.ndarray, layer: MaskLayer) -> dict | None:
+def surface_points(solve: Solve, files: MaskFiles, layer: MaskLayer, info: dict, vertices: np.ndarray, max_frames: int = 12) -> np.ndarray:
+    """Points of the reconstructed scene, in solver units, that a mask covers. For objects with too few tracked points of their own."""
+    fr = [f for f in files.frames() if solve.frames[0] <= f <= solve.frames[-1] and solve.status[solve.index(f)] != UNSOLVED]
+    if not fr:
+        return np.zeros((0, 3))
+    v = vertices[np.random.default_rng(0).permutation(len(vertices))[:80_000]]
+    hit, seen = np.zeros(len(v), int), np.zeros(len(v), int)
+    for f in [fr[i] for i in np.unique(np.linspace(0, len(fr) - 1, max_frames).astype(int))]:
+        m = files.read(f)
+        if m is None or not (m > 127).any():
+            continue
+        i = solve.index(f)
+        c = v @ solve.r[i].T + solve.t[i]
+        uv = np.nan_to_num(solve.intrinsics(i).project_camera(c), nan=-1.0)
+        j = np.flatnonzero((c[:, 2] > 0) & (uv >= 0).all(1) & (uv[:, 0] < info["width"]) & (uv[:, 1] < info["height"]))
+        near = np.full((90, 160), 1e30, np.float32)  # a coarse picture of the nearest distances says what is hidden
+        q = (uv[j] / [info["width"], info["height"]] * [160, 90]).astype(int)
+        np.minimum.at(near, (q[:, 1], q[:, 0]), c[j, 2].astype(np.float32))
+        near = cv2.erode(near, np.ones((5, 5), np.uint8))  # the smallest of the neighbourhood, so nothing shows through between points
+        j = j[c[j, 2] < 1.05 * near[q[:, 1], q[:, 0]]]
+        seen[j] += 1
+        hit[j[_inside(m, uv[j], info, layer)]] += 1
+    return v[(hit >= 1) & (hit > 0.6 * seen)]
+
+
+def layer_distance(solve: Solve, idx: np.ndarray, layer: MaskLayer, surface: np.ndarray | None = None) -> dict | None:
     """Distance of a layer from the camera for every solve frame, in solver units.
 
-    None means the solve has too few points on the object, so its depth order must be set by hand.
+    surface are points of the reconstructed scene, used when the object has too few tracked points.
+    None means that neither is enough, so its depth order must be set by hand.
     """
     if layer.depth_mode == "manual" and layer.manual_distance > 0:
         return {"distance": np.full(len(solve.frames), layer.manual_distance), "points": 0, "source": "manual"}
-    if layer.depth_mode == "front" or solve.meta["kind"] not in ("free", "zoom") or len(idx) < 5:
+    if layer.depth_mode == "front" or solve.meta["kind"] not in ("free", "zoom"):
         return None
-    p = solve.xyz[idx]
+    p, source = solve.xyz[idx], "points"
+    if len(idx) < 5:
+        if surface is None or len(surface) < 20:
+            return None
+        p, source = surface, "scene model"
     z = np.einsum("nj,kj->nk", solve.r[:, 2], p) + solve.t[:, 2:3]
     d = np.median(z, axis=1)
     spread = float(np.median(np.percentile(z, 90, axis=1) - np.percentile(z, 10, axis=1)) / max(np.median(d), 1e-9))
-    return {"distance": np.maximum(d, 1e-3), "points": len(idx), "source": "points", "spread": spread}
+    return {"distance": np.maximum(d, 1e-3), "points": len(p), "source": source, "spread": spread}
 
 
 def make_occluder(solve: Solve, files: MaskFiles, layer: MaskLayer, info: dict, idx: np.ndarray) -> dict | None:

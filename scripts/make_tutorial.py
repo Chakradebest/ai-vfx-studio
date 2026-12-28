@@ -20,7 +20,6 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 WORK = Path(sys.argv[2]).resolve()
 os.environ["VFX_STUDIO_HOME"] = str(WORK / "home")
-os.environ["VFX_STUDIO_MODELS"] = os.environ.get("VFX_STUDIO_MODELS", str(Path.home() / ".ai-vfx-studio/models"))
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 if sys.platform == "win32":
     os.environ["QT_QPA_FONTDIR"] = "C:/Windows/Fonts"
@@ -101,11 +100,8 @@ def card(title: str, lines: list[str]) -> QImage:
     img = QImage(W, H, QImage.Format_RGB888)
     p = QPainter(img)
     p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform | QPainter.TextAntialiasing)
-    from PySide6.QtGui import QLinearGradient, QPixmap
-    g = QLinearGradient(0, 0, W, H)
-    g.setColorAt(0, QColor("#12314A"))
-    g.setColorAt(1, QColor("#0B1016"))
-    p.fillRect(img.rect(), g)
+    from PySide6.QtGui import QPixmap
+    p.fillRect(img.rect(), QColor("#1B1C1F"))
     p.drawPixmap(QRectF(W / 2 - 90, 120, 180, 180), QPixmap(str(ROOT / "assets/icon.png")), QRectF(0, 0, 512, 512))
     p.setPen(QColor("#F2F6FA"))
     p.setFont(theme.font(40, 600))
@@ -178,97 +174,224 @@ def record_app() -> None:
             bar.setValue(round(a + (goal - a) * ease((i + 1) / 18)))
             grab()
 
+    from PySide6.QtWidgets import QPushButton
+
+    def named(where, text: str):
+        return next(x for x in where.findChildren(QPushButton) if x.text().strip() == text and x.isVisibleTo(where))
+
+    def page(key: str, after: float = 0.9) -> None:
+        click(w.rail[key], sound="flow", after=after)
+
+    def turn(seconds: float, by: float) -> None:
+        """Turn the 3D view slowly by an angle and come to rest."""
+        a, n = w.cloud.yaw, int(seconds * FPS)
+        for i in range(n):
+            w.cloud.yaw = a + by * ease((i + 1) / n)
+            w.cloud.update()
+            grab()
+
+    def pick(name: str) -> None:
+        """Choose an object of the scene in the list, as a click there does."""
+        p = w.panels["scene"]
+        i = next(q for q in p._items() if q.text(0) == name)
+        if i.parent():
+            i.parent().setExpanded(True)
+        p.list.scrollToItem(i)
+        app.processEvents()
+        r = p.list.visualItemRect(i)
+        glide(QPointF(p.list.viewport().mapTo(w, r.center())))
+        film.ripple = 0
+        film.sound("select")
+        p.list.clearSelection()
+        i.setSelected(True)
+        hold(0.5)
+
+    def through(a: int, b: int, step: int = 1) -> None:
+        for f in range(a, b, step):
+            st.set_frame(f)
+            while w.viewer.shown != f:
+                app.processEvents()
+            grab()
+
     film.show_pointer = False
     film.chapter("What it does")
-    film.say("VFX Studio in two minutes", "Put 3D objects into real video, and let real things stand in front of them.")
-    pic = card("How to use VFX Studio", ["From a video to a finished shot in Blender"])
+    film.say("VFX Studio, step by step", "From a video to a finished shot in Blender. Use the chapters below the video to jump.")
+    pic = card("How to use VFX Studio", ["Track the camera, rebuild the scene, mask what stands in front,", "and put your own 3D objects into the shot"])
     film.sound("open")
-    for _ in range(int(3.2 * FPS)):
+    for _ in range(int(4.5 * FPS)):
         film.frame(pic)
     film.show_pointer = True
 
+    film.chapter("The window")
+    film.say("The window", "The pages at the top follow the order of the work: Media, Tracking, Scene, Masking, Depth, Export.")
+    for k in ("media", "tracking", "scene", "masking", "depth", "export"):
+        glide(place(w.rail[k]), 0.45)
+    hold(1.2)
+    film.say("The window", "On the right: System shows what your computer does, Help has this video, Preferences has the color themes.")
+    for k in ("diagnostics", "help"):
+        glide(place(w.rail[k]), 0.5)
+        hold(0.6)
+    hold(1.2)
+
     film.chapter("Start a project")
     film.say("1. Start a project", "On Home, press New project from footage. Choose your video, then a folder for the project.")
-    hold(1.6)
-    b = next(x for x in w.home.findChildren(type(w.panels["tracking"].go)) if "New project" in x.text())
-    glide(place(b))
+    hold(1.2)
+    glide(place(named(w.home, "New project from footage")))
     film.ripple = 0
     film.sound("press")
-    hold(0.9)
+    hold(1.2)
     w.create(ROOT / "examples/plaza/plaza.mp4", WORK)  # what the two file dialogs would do
-    while st.busy or w.viewer.img is None:
+    wait(4)
+    while w.viewer.img is None:
         grab()
     film.say("1. Start a project", "Your video opens in Media. The original file is never changed.")
-    hold(3.2)
+    glide(place(w.panels["media"].facts, 0.5, 0.3))
+    hold(3.0)
+    film.say("1. Start a project", "The app recognizes the camera by itself. From a drone it also reads the flight record, for real sizes.")
+    glide(place(w.panels["media"].facts, 0.4, 0.93))
+    hold(4.2)
+    film.say("1. Start a project", "Only part of the clip needed? Drag the two handles in the timeline, or press I and O.")
+    glide(place(w.timeline, 0.03, 0.6), 1.0)
+    hold(2.8)
 
     film.chapter("Track the camera")
-    film.say("2. Track the camera", "Open Tracking on the left.")
-    click(w.rail["tracking"], sound="flow")
-    film.say("2. Track the camera", "Press Track and solve. The app finds points, follows them, and works out how the camera moved.")
-    hold(1.2)
-    click(w.panels["tracking"].go, after=1.8)
-    film.say("2. Track the camera", "Sped up. A 90 second 4K clip takes about a minute on a fast PC.")
+    t = w.panels["tracking"]
+    film.say("2. Track the camera", "Open Tracking and press Track and solve. The app works out how the camera moved.")
+    page("tracking")
+    click(t.go, after=1.2)
+    film.say("2. Track the camera", "Sped up. Lens, distortion and rolling shutter are measured on the way. There is nothing to set.")
     wait(5)
     film.say("2. Track the camera", "\"Good solve\" in green means you can go on. Green points agree with the camera.")
-    glide(place(w.panels["tracking"].verdict, 0.35, 0.5))
+    glide(place(t.verdict, 0.35, 0.5))
+    hold(3.4)
+    film.say("2. Track the camera", "Camera shows what was found: the lens and how sure the app is about it.")
+    glide(place(t.cam_facts, 0.5, 0.3))
     hold(3.4)
     film.say("2. Track the camera", "Play the clip with the space bar. The points should stick to the scene.")
     click(w.b_play, after=0)
-    for f in range(st.frame, 136, 1):
-        st.set_frame(f)
-        while w.viewer.shown != f:
-            app.processEvents()
-        grab()
+    through(st.frame, 120)
     w.stop()
 
-    film.chapter("Check the 3D scene")
-    film.say("3. Check the 3D scene (optional)", "Scene shows the camera path and the points it found, in 3D.")
-    click(w.rail["scene"], sound="flow")
-    for i in range(int(6.5 * FPS)):
-        w.cloud.yaw = getattr(w.cloud, "yaw", 0) + 0.006 if hasattr(w.cloud, "yaw") else 0
-        w.cloud.update()
-        if i == int(2.8 * FPS):
-            film.say("3. Check the 3D scene (optional)", "For real sizes, pick two points here and enter the distance between them.")
-        grab()
+    film.chapter("When tracking is not good")
+    film.say("When tracking is not good", "Red bars in the timeline are frames to check. First set Quality to High and solve again.")
+    glide(place(t.preset))
+    hold(3.2)
+    film.say("When tracking is not good", "Do cars or people move through the shot? Press R and draw around them, so they are ignored.")
+    click(w.stage.track_tools.buttons["region"], after=0.6)
+    r = w.viewer._rect()
+    at = lambda x, y: ((r.x() + r.width() * x) / w.viewer.width(), (r.y() + r.height() * y) / w.viewer.height())  # noqa: E731
+    for x, y in ((0.08, 0.62), (0.26, 0.6), (0.28, 0.84), (0.1, 0.88)):
+        click(w.viewer, *at(x, y), sound="select", after=0.12)
+    w.viewer._finish_region()
+    hold(2.2)
+    film.say("When tracking is not good", "Nothing moves in this clip, so we take it back with Ctrl+Z.")
+    st.undo()
+    film.sound("off")
+    hold(1.8)
+
+    film.chapter("Build the 3D scene")
+    s = w.panels["scene"]
+    st.set_frame(72)
+    film.say("3. Build the 3D scene", "Scene shows the camera path and the tracked points in 3D.")
+    page("scene")
+    turn(2.8, -0.5)
+    film.say("3. Build the 3D scene", "Press Build scene. The app measures everything the camera saw and names it. Sped up.")
+    click(s.build, after=0)
+    wait(22)
+    film.say("3. Build the 3D scene", "The whole place as a 3D model, with the picture of your video on it.")
+    w.cloud.yaw, w.cloud.pitch = -1.25, 0.5
+    w.cloud.dist *= 0.72
+    turn(5.5, 0.6)
+    film.say("3. Build the 3D scene", "Every object is separate. Choose one in the list, or click it in the model.")
+    pillar = max((e for e in w.cloud.model["meta"]["objects"] if e["size"][2] > 1.5 * max(e["size"][:2])), key=lambda e: e["area"])
+    pick(pillar["name"])
+    turn(3.0, -0.45)
+    film.say("3. Build the 3D scene", "The names are a first guess. Rename an object with a double-click, or join parts that belong together.")
+    glide(place(s.b_name))
+    film.ripple = 0
+    film.sound("press")
+    w.cloud.edit_object(pillar["id"], name="Pillar")
+    s._fill()
+    pick("Pillar")
+    hold(2.4)
+    film.chapter("The map")
+    film.say("4. The map", "Map shows everything from above: where each object stands, how large it is, and the way of the camera.")
+    click(w.stage.view_tools.buttons["map"], after=4.0)
+    film.say("4. The map", "Zoom with the mouse wheel, drag to move. Untick objects you do not want in Blender.")
+    glide(place(s.list, 0.13, 0.12))
+    hold(3.4)
+    film.say("4. The map", "Real sizes: under Ground, origin and size, enter one distance you know. Drones with a flight record need nothing.")
+    hold(4.2)
 
     film.chapter("Mask what is in front")
-    film.say("4. Mask what stands in front", "Our 3D object will stand behind this brick pillar. So the pillar needs a mask.")
-    st.set_frame(72)
-    click(w.rail["masking"], sound="flow", after=1.6)
-    film.say("4. Mask what stands in front", "Click the pillar. The AI outlines it. Right-click removes a part that does not belong.")
-    r = w.viewer._rect()
-    click(w.viewer, (r.x() + r.width() * 0.52) / w.viewer.width(), (r.y() + r.height() * 0.45) / w.viewer.height(), sound="select", after=1.2)
-    wait(20)
-    hold(2.2)
     m = w.panels["masking"]
-    film.say("4. Mask what stands in front", "The pillar is selected. Press Use this mask.")
-    hold(1.0)
-    from PySide6.QtWidgets import QPushButton
-    use = next(x for x in m.findChildren(QPushButton) if x.text().strip() == "Use this mask")
-    click(use)
-    film.say("4. Mask what stands in front", "Then press Propagate through the clip. The mask follows the pillar in every frame. Sped up.")
+    film.say("5. Mask what stands in front", "Our 3D object will stand behind this pillar, so the pillar needs a mask. Press Make a mask.")
+    pick("Pillar")
+    click(s.b_mask, after=0)
+    wait(3)
+    film.say("5. Mask what stands in front", "The pillar is outlined for you. Without a scene model, click any object in the picture instead.")
+    hold(3.8)
+    film.say("5. Mask what stands in front", "Something missing? Click it too. Too much? Right-click it. Then press Use this mask.")
+    hold(1.8)
+    click(named(m, "Use this mask"))
+    film.say("5. Mask what stands in front", "Press Propagate through the clip. The mask follows the pillar in every frame.")
     click(m.prop, after=0)
-    wait(26)
-    film.say("4. Mask what stands in front", "Where a mask is wrong, fix that frame with the brush and propagate again.")
-    for f in range(6, 138, 1):
-        st.set_frame(f)
-        while w.viewer.shown != f:
-            app.processEvents()
-        grab()
+    wait(3)
+    film.say("5. Mask what stands in front", "Check it with the arrow keys or the space bar.")
+    through(4, 132)
+    film.chapter("Correct a mask")
+    film.say("6. Correct a mask", "Wrong on a frame? Go there, paint with P or erase with E, and propagate again. Corrections always win.")
+    st.set_frame(60)
+    while w.viewer.shown != 60:
+        app.processEvents()
+    click(w.stage.mask_tools.buttons["brush"], after=0.4)
+    r = w.viewer._rect()
+    glide(QPointF(w.viewer.mapTo(w, QPoint(int(r.x() + r.width() * 0.5), int(r.y() + r.height() * 0.5)))))
+    hold(3.2)
+    film.say("6. Correct a mask", "Edges: Expand and Feather soften the outline. For several objects, add layers and propagate them together.")
+    reveal(m, m.feather)
+    glide(place(m.feather))
+    hold(3.8)
+
+    film.chapter("Depth, when you need it")
+    d = w.panels["depth"]
+    film.say("7. Depth (optional)", "Depth tells how far everything is, on every frame. Good for fog, focus and rough cover. Press Estimate depth.")
+    page("depth")
+    click(d.go, after=0)
+    wait(3)
+    film.say("7. Depth (optional)", "Bright is near, dark is far. For clean edges use masks, they are more exact.")
+    through(10, 110)
 
     film.chapter("Export")
-    film.say("5. Export", "Open Export and press the Export button. It writes one folder with everything Blender needs.")
-    click(w.rail["export"], sound="flow", after=2.6)
+    film.say("8. Export", "Open Export and press the Export button. It writes one folder with everything Blender needs.")
+    page("export", 1.6)
+    glide(place(w.export.parts["model"], 0.2, 0.5))
+    hold(1.6)
     click(w.export.go, after=0)
-    wait(2)
-    hold(2.6)
+    wait(3)
+    hold(2.4)
     film.chapter("Install the Blender add-on")
-    film.say("6. Install the Blender add-on, once", "Press Install add-on in Blender. That is all. Close Blender first.")
+    film.say("9. Install the Blender add-on", "Close Blender and press Install add-on in Blender. Do this once, and again after an update of this app.")
     reveal(w.export, w.export.b_addon)
     glide(place(w.export.b_addon))
     film.ripple = 0
     film.sound("press")
-    hold(3.4)
+    hold(4.0)
+    film.chapter("Themes and settings")
+    film.say("Themes and settings", "Preferences has 31 color themes in dark and light, app icons and sounds.")
+    from studio.app.appearance import Appearance
+    glide(QPointF(W - 60, 18))
+    film.ripple = 0
+    film.sound("open")
+    dialog = Appearance(w)
+    for name, mode in (("treehouse", "dark"), ("mixtape", "dark"), ("night-shift", "dark"), ("clear-day", "light"), ("graphite", "dark")):
+        look.prefs.theme, look.prefs.mode = name, mode
+        theme.apply(app, reload=False)
+        film.sound("select")
+        hold(1.0)
+    dialog.close()
+    film.say("Themes and settings", "System shows which AI models you have, and whether they run on your graphics card.")
+    page("diagnostics", 3.8)
     film.close()
     (WORK / "target.txt").write_text(str(w.export.target()))
     w.close()
@@ -316,43 +439,56 @@ def join() -> None:
 
     film.chapter("Import in Blender")
     a = still("1_empty")
-    film.say("7. Import in Blender", "Open Blender. With the mouse over the 3D view, press N. Open the VFX Studio tab on the right.")
-    hold(a, 2.2)
+    film.say("10. Import in Blender", "Open Blender. With the mouse over the 3D view, press N. Open the VFX Studio tab on the right.")
+    hold(a, 2.4)
     glide(a, where["tab"])
     press()
     b = still("2_panel")
-    hold(b, 1.6)
-    film.say("7. Import in Blender", "Press Import project and choose scene.json from your export folder.")
+    hold(b, 1.8)
+    film.say("10. Import in Blender", "Press Import project and choose scene.json from your export folder.")
     glide(b, where["import"])
     press()
-    hold(b, 1.4)
+    hold(b, 1.6)
     c = still("3_imported")
-    film.say("7. Import in Blender", "Camera, footage, points and mask are there, already lined up.")
+    film.say("10. Import in Blender", "Camera, footage, points and mask are there, already lined up.")
     film.sound("done")
     hold(c, 3.4)
     film.chapter("Place your 3D object")
     d = still("4_camera")
-    film.say("8. Place your 3D object", "Press Numpad 0 to look through the solved camera. The dots are real points from the video.")
+    film.say("11. Place your 3D object", "Press Numpad 0 to look through the solved camera.")
     film.sound("select", 6)
-    hold(d, 3.2)
+    hold(d, 2.8)
     e = still("5_added")
-    film.say("8. Place your 3D object", "Add an object with Shift+A. It appears somewhere in the scene, not yet where it belongs.")
+    film.say("11. Place your 3D object", "Add an object with Shift+A. It appears somewhere in the scene, not yet where it belongs.")
     film.sound("select", 7)
     hold(e, 3.2)
-    film.say("8. Place your 3D object", "Press Place on footage, then click the spot where it should stand.")
+    film.say("11. Place your 3D object", "Press Place on footage, then click the spot where it should stand.")
     glide(e, where["place"])
     press()
-    hold(e, 0.7)
+    hold(e, 0.9)
     glide(e, where["spot"])
     press()
     f1 = still("6_placed")
-    film.say("8. Place your 3D object", "It now stands on the real floor there, at the right distance. That is what keeps it locked.")
+    film.say("11. Place your 3D object", "It now stands on the real floor there, at the right distance. That is what keeps it locked.")
     film.sound("done")
-    hold(f1, 3.6)
-    film.say("8. Place your 3D object", "Add shadow on the ground makes it belong to the scene. Turn your light until the shadows match.")
+    hold(f1, 3.8)
+    film.say("11. Place your 3D object", "Add shadow on the ground makes it belong to the scene. Turn your light until the shadows match.")
     glide(f1, where["shadow"])
     press()
-    hold(f1, 2.6)
+    hold(f1, 2.8)
+    film.chapter("The scene in Blender")
+    film.say("12. The reconstructed scene", "Want the whole place in Blender? Press Import the scene. Every object is its own mesh.")
+    glide(f1, where["model"])
+    press()
+    hold(f1, 0.8)
+    g = still("7_model")
+    film.sound("done")
+    hold(g, 3.6)
+    film.say("12. The reconstructed scene", "Now you can film it from anywhere, move things, or change the light.")
+    for i in range(1, 4):
+        hold(still(f"8_model{i}"), 1.5)
+    film.say("12. The reconstructed scene", "In renders it can also stay invisible and only catch shadows, or hide what is behind it.")
+    hold(still("8_model3"), 4.0)
     film.chapter("The result")
     film.show_pointer = False
     frames = sorted((shots / "render").glob("*.png"))
@@ -365,14 +501,17 @@ def join() -> None:
                 film.frame(img)
                 shown += 1 / FPS
 
-    film.say("9. Render", "F12 renders one frame, Ctrl+F12 the whole shot. Neither object moves here. Only the camera does.")
+    film.say("13. Render", "F12 renders one frame, Ctrl+F12 the whole shot. Neither object moves here. Only the camera does.")
     play(frames)
-    film.say("9. Render", "Watch the feet on the floor tiles, and the pillar hiding the orange head at the right moment.")
+    film.say("13. Render", "Watch the feet on the floor tiles, and the pillar hiding the orange head at the right moment.")
     play(frames)
-    film.say("Now try your own video", "Film while moving sideways, not only turning on the spot. This tutorial stays in Help.")
-    pic = card("Your turn", ["Press New project from footage on Home"])
+    film.chapter("Tips for filming")
+    film.say("Tips for filming", "These matter more than any setting.")
+    pic = card("Tips for filming", ["Move sideways or around things. Do not only turn on the spot.", "Avoid motion blur: use a short exposure time and enough light.", "Keep the zoom fixed, and still things in the picture."])
     film.sound("open")
-    hold(pic, 3.6)
+    hold(pic, 7.0)
+    film.say("Now try your own video", "This tutorial stays in Help, with every step in writing below it.")
+    hold(card("Your turn", ["Press New project from footage on Home"]), 3.6)
     film.close()
 
     parts = [json.loads((WORK / f"{n}.json").read_text()) for n in ("app", "blender")]
@@ -391,7 +530,7 @@ def join() -> None:
     (WORK / "list.txt").write_text("file 'app.mp4'\nfile 'blender.mp4'\n")
     out = ROOT / "assets/help"
     out.mkdir(exist_ok=True)
-    subprocess.run([tool("ffmpeg"), "-y", "-v", "error", "-f", "concat", "-i", "list.txt", "-i", "sound.wav", "-c:v", "libx264", "-preset", "slow", "-crf", "25",
+    subprocess.run([tool("ffmpeg"), "-y", "-v", "error", "-f", "concat", "-i", "list.txt", "-i", "sound.wav", "-c:v", "libx264", "-preset", "slow", "-crf", "27",
                     "-g", "60", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(out / "tutorial.mp4")], check=True, cwd=WORK)
     chapters = parts[0]["chapters"] + [[round(t + first, 2), n] for t, n in parts[1]["chapters"]]
     (out / "chapters.json").write_text(json.dumps(chapters, indent=1))

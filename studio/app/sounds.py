@@ -1,4 +1,4 @@
-"""What the glass sounds like: warm water moving inside a singing bowl. Everything is calculated, there are no recordings.
+"""What the app sounds like: warm water moving inside a singing bowl. Everything is calculated, there are no recordings.
 
 A translation of Sorty's glass-sounds.ts (MIT, same author). Nothing starts abruptly, nothing is high or hissing, every sound
 melts into the same soft room, and all notes come from one open scale, so any order of touches is a melody.

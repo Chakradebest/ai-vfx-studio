@@ -87,8 +87,6 @@ class _Loader(QObject):
 
 
 class Viewer(QWidget):
-    framed = Signal(object)  # the picture that is shown now
-
     trackHover = Signal(object)
 
     def __init__(self, st: Studio, parent=None):
@@ -165,7 +163,6 @@ class Viewer(QWidget):
     @Slot(int, object)
     def _ready(self, n: int, rgb: np.ndarray) -> None:
         self.rgb, self.img, self.shown, self.error = rgb, qimage(rgb), n, ""
-        self.framed.emit(rgb)
         self._geometry()
         self._masks()
 
@@ -300,7 +297,7 @@ class Viewer(QWidget):
             return QRectF()
         m = self.st.project.media
         w, h = m["width"] * m.get("pixel_aspect", 1.0), m["height"]
-        s = min((self.width() - 24) / w, (self.height() - 24) / h) * self.zoom
+        s = min((self.width() - 12) / w, (self.height() - 12) / h) * self.zoom
         c = QPointF(self.width() / 2, self.height() / 2) + self.pan
         return QRectF(c.x() - w * s / 2, c.y() - h * s / 2, w * s, h * s)
 
@@ -318,24 +315,6 @@ class Viewer(QWidget):
         self.update()
 
     # --- painting ----------------------------------------------------------
-    def behind(self, pane) -> np.ndarray | None:
-        """The picture beneath a floating pane, for its glass to bend."""
-        from PySide6.QtCore import QPoint
-        if self.img is None or not self.isVisible():
-            return None
-        o = pane.mapToGlobal(QPoint(0, 0)) - self.mapToGlobal(QPoint(0, 0))
-        out = QImage(pane.width(), pane.height(), QImage.Format_RGB888)
-        out.fill(theme.stage("well"))
-        p = QPainter(out)
-        p.setRenderHint(QPainter.SmoothPixmapTransform)
-        p.translate(-o)
-        p.drawImage(self._rect(), self.img)
-        if self._overlay is not None:
-            p.setOpacity(self.depth_opacity if self.mode == "depth" else 1)
-            p.drawImage(self._rect(), self._overlay)
-        p.end()
-        return np.frombuffer(out.constBits(), np.uint8).reshape(out.height(), out.bytesPerLine())[:, :out.width() * 3].reshape(out.height(), out.width(), 3).copy()
-
     def paintEvent(self, _) -> None:
         p = QPainter(self)
         p.fillRect(self.rect(), theme.stage("well"))

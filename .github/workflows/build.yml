@@ -38,10 +38,10 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq libegl1 libgl1 libopengl0 libxkbcommon0 libxkbcommon-x11-0 libdbus-1-3 libxi6 libsm6 libxxf86vm1 libxfixes3 libxrender1 libfontconfig1
-      - run: uv sync --frozen --extra gpu --extra ai-cpu
+      - run: uv sync --frozen --extra gpu
       - run: uv run --no-sync ruff check .
       - name: Models
-        run: uv run --no-sync python -c "from studio.gpu.models import download; [download(m) for m in ('sam2.1-small', 'depth-anything-v2-small')]"
+        run: uv run --no-sync python scripts/fetch_models.py
       - name: Blender
         if: matrix.blender
         run: |
@@ -68,7 +68,7 @@ jobs:
           - { os: ubuntu-22.04, name: Linux }
     name: Package for ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    timeout-minutes: 90
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v7.0.1
@@ -78,14 +78,19 @@ jobs:
         run: |
           sudo apt-get update -q
           sudo apt-get install -yq xvfb libegl1 libgl1 libopengl0 libxkbcommon0 libxkbcommon-x11-0 libdbus-1-3 libfontconfig1 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0
-      - run: uv sync --frozen --extra gpu --extra ai-cpu
+      - run: uv sync --frozen --extra gpu
       - run: uv run --no-sync python scripts/build_addon.py
-      - run: uv run --no-sync python scripts/gpu_runtime.py
-      - run: uv run --no-sync pyinstaller scripts/vfx_studio.spec --noconfirm --log-level WARN
-      - name: Run the whole workflow in the packaged app
+      - run: uv run --no-sync python scripts/fetch_models.py
+      - name: Package both editions
+        run: |
+          uv run --no-sync pyinstaller scripts/vfx_studio.spec --noconfirm --log-level WARN
+          VFX_STUDIO_EDITION=light uv run --no-sync pyinstaller scripts/vfx_studio.spec --noconfirm --log-level WARN
+          du -sh dist/*
+      - name: Run the whole workflow in the packaged apps
         run: |
           if [ "$RUNNER_OS" = Linux ]; then R="xvfb-run -a"; fi
-          $R uv run --no-sync python scripts/check_package.py --models
+          $R uv run --no-sync python scripts/check_package.py
+          $R uv run --no-sync python scripts/check_package.py --light
       - name: GPU library loads from the package
         if: runner.os == 'Linux'
         run: |
@@ -99,32 +104,40 @@ jobs:
             Windows) command -v iscc >/dev/null || choco install innosetup -y --no-progress
                      PATH="$PATH:/c/Program Files (x86)/Inno Setup 6:/c/Program Files/Inno Setup 6:/c/Program Files/Inno Setup 7"
                      MSYS_NO_PATHCONV=1 iscc /Qp "/DVersion=$V" packaging/windows.iss
+                     MSYS_NO_PATHCONV=1 iscc /Qp "/DVersion=$V" /DLight packaging/windows.iss
                      (cd dist && 7z a -tzip -mx=7 -bso0 ../out/VFX-Studio-Windows-Portable.zip "VFX Studio") ;;
-            macOS) mkdir dist/dmg && mv "dist/VFX Studio.app" dist/dmg/ && ln -s /Applications dist/dmg/Applications
-                   hdiutil create -quiet -volname "VFX Studio" -srcfolder dist/dmg -format ULFO out/VFX-Studio-macOS-AppleSilicon.dmg ;;
+            macOS) for N in "VFX Studio" "VFX Studio Light"; do
+                     rm -rf dist/dmg && mkdir dist/dmg && mv "dist/$N.app" dist/dmg/ && ln -s /Applications dist/dmg/Applications
+                     hdiutil create -quiet -volname "$N" -srcfolder dist/dmg -format ULFO "out/$(echo "$N" | tr ' ' '-')-macOS-AppleSilicon.dmg"
+                   done ;;
             Linux) sh packaging/linux_deb.sh "$V"
+                   sh packaging/linux_deb.sh "$V" light
                    tar czf out/VFX-Studio-Linux-x64.tar.gz -C dist "VFX Studio"
+                   tar czf out/VFX-Studio-Light-Linux-x64.tar.gz -C dist "VFX Studio Light"
                    cp dist/vfx_tracking_studio-*.zip out/ ;;
           esac
           ls -la out
-      - name: Install it like a user, run a whole project, uninstall it
+      - name: Install them like a user, run a whole project, uninstall them
         run: |
+          for N in "VFX Studio" "VFX Studio Light"; do
+          F="$(echo "$N" | tr ' ' '-')"; L="$(echo "$F" | tr A-Z a-z)"
           case "$RUNNER_OS" in
-            Windows) MSYS_NO_PATHCONV=1 ./out/VFX-Studio-Windows-Setup.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
-                     A="$(cygpath "$LOCALAPPDATA")/Programs/VFX Studio"
-                     test -f "$(cygpath "$APPDATA")/Microsoft/Windows/Start Menu/Programs/VFX Studio.lnk"
-                     uv run --no-sync python scripts/check_package.py --exe "$(cygpath -w "$A/VFX Studio.exe")"
+            Windows) MSYS_NO_PATHCONV=1 "./out/$F-Windows-Setup.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
+                     A="$(cygpath "$LOCALAPPDATA")/Programs/$N"
+                     test -f "$(cygpath "$APPDATA")/Microsoft/Windows/Start Menu/Programs/$N.lnk"
+                     uv run --no-sync python scripts/check_package.py --exe "$(cygpath -w "$A/$N.exe")"
                      MSYS_NO_PATHCONV=1 "$A/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES
-                     for i in 1 2 3 4 5 6; do test -f "$A/VFX Studio.exe" || break; sleep 5; done
-                     test ! -f "$A/VFX Studio.exe" ;;
-            macOS) hdiutil attach -quiet -mountpoint /tmp/v out/VFX-Studio-macOS-AppleSilicon.dmg
-                   cp -R "/tmp/v/VFX Studio.app" /Applications/ && hdiutil detach -quiet /tmp/v
-                   uv run --no-sync python scripts/check_package.py --exe "/Applications/VFX Studio.app/Contents/MacOS/VFX Studio" ;;
-            Linux) sudo apt-get install -yq ./out/VFX-Studio-Linux-x64.deb
-                   test -f /usr/share/applications/vfx-studio.desktop
-                   xvfb-run -a uv run --no-sync python scripts/check_package.py --exe /usr/bin/vfx-studio
-                   sudo apt-get remove -yq vfx-studio && test ! -e "/opt/vfx-studio/VFX Studio" ;;
+                     for i in 1 2 3 4 5 6; do test -f "$A/$N.exe" || break; sleep 5; done
+                     test ! -f "$A/$N.exe" ;;
+            macOS) hdiutil attach -quiet -mountpoint /tmp/v "out/$F-macOS-AppleSilicon.dmg"
+                   cp -R "/tmp/v/$N.app" /Applications/ && hdiutil detach -quiet /tmp/v
+                   uv run --no-sync python scripts/check_package.py --exe "/Applications/$N.app/Contents/MacOS/$N" ;;
+            Linux) sudo apt-get install -yq "./out/$F-Linux-x64.deb"
+                   test -f "/usr/share/applications/$L.desktop"
+                   xvfb-run -a uv run --no-sync python scripts/check_package.py --exe "/usr/bin/$L"
+                   sudo apt-get remove -yq "$L" && test ! -e "/opt/$L/$N" ;;
           esac
+          done
       - uses: actions/upload-artifact@v7.0.2
         with: { name: "${{ matrix.name }}", path: out/, compression-level: 0, retention-days: 14 }
 

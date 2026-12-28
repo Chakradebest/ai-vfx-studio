@@ -1,139 +1,165 @@
-"""SAM 2.1 through Hugging Face transformers: clicks, suggestions and video propagation."""
+"""Click selection, suggestions and video propagation with SAM 2.1 or the much lighter EdgeTAM, which share their design.
+
+The models are split into graphs, see scripts/export_models.py: ``encode`` looks at a picture once, whatever the number of objects.
+``step`` finds one object in it, guided by the memory of earlier frames. Memories stay on the graphics card.
+"""
 
 from __future__ import annotations
+
+from collections import deque
+from dataclasses import dataclass, field
 
 import cv2
 import numpy as np
 
-from studio.compositing.matte import clean
-from studio.gpu.models import MODELS, pick_device, require
+from studio.ai.models import MODELS, require
+from studio.ai.runtime import Graph, trusted
+from studio.compositing.matte import clean, guided_filter
 
 SIDE = 1024
+SLOTS, POINTERS = 7, 16
+FEATURES = ("high0", "high1", "low")
+MEMORY = ("memory", "place", "pointer")
+
+
+@dataclass
+class Track:
+    """What the model remembers of one object."""
+
+    keys: dict[int, dict] = field(default_factory=dict)  # approved frames, never forgotten
+    recent: deque = field(default_factory=lambda: deque(maxlen=POINTERS - 1))
+
+    def feeds(self, frame: int, reverse: bool) -> dict:
+        near = sorted(self.keys, key=lambda k: abs(k - frame))[:4]
+        slots = [(0, self.keys[k]) for k in near]
+        slots += [(i + 1, m) for i, m in enumerate(list(self.recent)[::-1][:SLOTS - len(slots)])]
+        past = [k for k in near if (k >= frame if reverse else k <= frame)]
+        pointers = [(min(POINTERS - 1, abs(frame - k)), self.keys[k]) for k in past]
+        pointers += [(i + 1, m) for i, m in enumerate(list(self.recent)[::-1][:POINTERS - len(pointers)])]
+        out = {"age": np.array([a for a, _ in slots] + [0] * (SLOTS - len(slots)), np.int64),
+               "age_on": np.float32([1] * len(slots) + [0] * (SLOTS - len(slots))),
+               "pointer_age": np.float32([a for a, _ in pointers] + [0] * (POINTERS - len(pointers))),
+               "pointer_on": np.float32([1] * len(pointers) + [0] * (POINTERS - len(pointers)))}
+        fill = slots[0][1]
+        for i in range(SLOTS):
+            m = slots[i][1] if i < len(slots) else fill
+            out[f"m{i}"], out[f"p{i}"] = m["memory"], m["place"]
+        for i in range(POINTERS):
+            out[f"o{i}"] = (pointers[i][1] if i < len(pointers) else fill)["pointer"]
+        return out
 
 
 class SamEngine:
     side = SIDE
 
-    def __init__(self, model_id: str = "sam2.1-small", device: str = "auto"):
-        import torch
+    def __init__(self, model_id: str = "edgetam"):
         self.id, self.title = model_id, MODELS[model_id].title
-        self.path = str(require(model_id))
-        self.t = torch
-        self.dev = torch.device(pick_device(device))
-        self._image = self._video = None
+        self.path = require(model_id)
+        self._graphs: dict[str, Graph] = {}
         self._embed_key = None
 
-    # --- helpers -----------------------------------------------------------
-    def _pixels(self, rgb: np.ndarray):
-        t = self.t
-        x = t.from_numpy(np.ascontiguousarray(rgb)).to(self.dev).permute(2, 0, 1)[None].float() / 255
-        x = t.nn.functional.interpolate(x, (SIDE, SIDE), mode="bilinear", align_corners=False, antialias=True)
-        mean = t.tensor([0.485, 0.456, 0.406], device=self.dev)[None, :, None, None]
-        std = t.tensor([0.229, 0.224, 0.225], device=self.dev)[None, :, None, None]
-        return (x - mean) / std
+    def _graph(self, name: str) -> Graph:
+        if name not in self._graphs:
+            if "encode" not in self._graphs:
+                x = np.random.default_rng(0).integers(0, 255, (1, SIDE, SIDE, 3), np.uint8)
+                self._graphs["encode"] = trusted(f"{self.id}/encode", self.path / "encode.onnx", None, {"picture": x})
+            if name != "encode":  # all parts run on the same device, because they hand over their results
+                self._graphs[name] = Graph(self.path / f"{name}.onnx", gpu=self._graphs["encode"].gpu is not None)
+        return self._graphs[name]
 
-    def _amp(self):
-        return self.t.autocast(self.dev.type, dtype=self.t.bfloat16, enabled=self.dev.type == "cuda")
+    @property
+    def device(self) -> str:
+        return "gpu" if self._graph("encode").gpu else "cpu"
 
-    def _to_mask(self, logits, size) -> np.ndarray:
-        up = self.t.nn.functional.interpolate(logits.float()[None, None], size, mode="bilinear", align_corners=False)[0, 0]
-        return clean(((up > 0).byte() * 255).cpu().numpy())
+    def look(self, rgb: np.ndarray) -> dict:
+        """Features of a picture of any size."""
+        if rgb.shape[:2] != (SIDE, SIDE):
+            rgb = cv2.resize(rgb, (SIDE, SIDE), interpolation=cv2.INTER_AREA)
+        return self._graph("encode")(keep=FEATURES, picture=rgb[None])
 
-    def _image_model(self):
-        if self._image is None:
-            from transformers import Sam2Model
-            self._image = Sam2Model.from_pretrained(self.path, local_files_only=True).to(self.dev).eval()
-        return self._image
-
-    def _embed(self, rgb: np.ndarray):
+    def _embed(self, rgb: np.ndarray) -> dict:
         key = hash(rgb[::16, ::16].tobytes())
         if key != self._embed_key:
-            self._embeds = self._image_model().get_image_embeddings(self._pixels(rgb))
-            self._embed_key = key
+            self._embeds, self._embed_key = self.look(rgb), key
         return self._embeds
 
     # --- selection ---------------------------------------------------------
     def predict(self, rgb: np.ndarray, points: list, box: list | None) -> np.ndarray:
-        t = self.t
-        with t.inference_mode(), self._amp():
-            emb = self._embed(rgb)
-            kw = {}
-            if points:
-                kw["input_points"] = t.tensor([[[[p[0] * SIDE, p[1] * SIDE] for p in points]]], device=self.dev, dtype=t.float32)
-                kw["input_labels"] = t.tensor([[[int(p[2]) for p in points]]], device=self.dev)
-            if box:
-                kw["input_boxes"] = t.tensor([[[v * SIDE for v in box]]], device=self.dev, dtype=t.float32)
-            single = len(points) + (2 if box else 0) > 1
-            o = self._image_model()(image_embeddings=emb, multimask_output=not single, **kw)
-            j = int(o.iou_scores[0, 0].float().argmax())
-            return self._to_mask(o.pred_masks[0, 0, j], rgb.shape[:2])
+        """points are [x, y, label] and box is [x0, y0, x1, y1], both in 0..1. Returns uint8 0/255 at input size."""
+        xy = [[box[0], box[1]], [box[2], box[3]]] if box else []
+        lab = [2, 3] if box else []
+        xy, lab = xy + [[p[0], p[1]] for p in points], lab + [int(p[2]) for p in points]
+        if not box:
+            xy, lab = [*xy, [0, 0]], [*lab, -1]  # the model expects an empty point at the end
+        r = self._graph("prompt")(**self._embed(rgb), points=np.float32([xy]) * SIDE, labels=np.int32([lab]))
+        single = len(points) + (2 if box else 0) > 1
+        j = 0 if single else 1 + int(r["scores"][0, 1:].argmax())
+        return to_mask(r["masks"][0, j], rgb.shape[:2], cv2.resize(rgb, (SIDE, SIDE), interpolation=cv2.INTER_AREA))
 
-    def suggest(self, rgb: np.ndarray, grid: int = 14, limit: int = 24) -> list[dict]:
-        """Segment around a grid of points and keep confident, stable, distinct regions."""
-        t = self.t
-        g = (np.arange(grid) + 0.5) / grid * SIDE
-        pts = np.stack(np.meshgrid(g, g), -1).reshape(-1, 2)
+    def everything(self, rgb: np.ndarray, grid: tuple[int, int] = (14, 14), least: float = 0.003, most: float = 0.75, alike: float = 0.65) -> list[dict]:
+        """Confident, stable and distinct regions around a grid of points, as {"score", "mask"} with 256 x 256 logits."""
+        e = self._embed(rgb)
+        gx, gy = ((np.arange(n) + 0.5) / n * SIDE for n in grid)
+        pts = np.stack(np.meshgrid(gx, gy), -1).reshape(-1, 1, 2).astype(np.float32)
+        pts = np.concatenate([pts, np.zeros_like(pts)], 1)
         cand = []
-        with t.inference_mode(), self._amp():
-            emb = self._embed(rgb)
-            for k in range(0, len(pts), 49):
-                p = t.tensor(pts[k:k + 49], device=self.dev, dtype=t.float32)[None, :, None]
-                o = self._image_model()(image_embeddings=emb, input_points=p, multimask_output=True,
-                                        input_labels=t.ones(1, p.shape[1], 1, dtype=t.int32, device=self.dev))
-                m, s = o.pred_masks[0].flatten(0, 1).float(), o.iou_scores[0].flatten().float()
-                stab = (m > 1).sum((1, 2)) / (m > -1).sum((1, 2)).clamp_min(1)
-                area = (m > 0).float().mean((1, 2))
-                ok = (s > 0.8) & (stab > 0.88) & (area > 0.003) & (area < 0.75)
-                cand += [(float(a), b) for a, b in zip(s[ok], m[ok])]
-            cand.sort(key=lambda c: -c[0])
-            kept, out = [], []
-            for s, m in cand:
-                b = m > 0
-                if any(float((b & o).sum()) / float((b | o).sum()) > 0.65 for o in kept):
-                    continue
-                kept.append(b)
-                full = self._to_mask(m, rgb.shape[:2])
-                ys, xs = np.nonzero(full)
-                if not len(xs):
-                    continue
-                out.append({"score": round(s, 3), "area": float((full > 0).mean()), "mask": full,
+        for k in range(0, len(pts), 28):
+            part = pts[k:k + 28]
+            n = len(part)
+            part = np.concatenate([part, np.repeat(part[-1:], 28 - n, 0)])  # one fixed size, so the graphics card compiles once
+            r = self._graph("prompt")(**e, points=part, labels=np.tile(np.int32([1, -1]), (28, 1)))
+            m, s = r["masks"][:n, 1:].reshape(-1, 256, 256), r["scores"][:n, 1:].ravel()
+            for i in np.flatnonzero(s > 0.75):
+                on = m[i] > 0
+                area = on.mean()
+                if least < area < most and (m[i] > 1).sum() / max(1, (m[i] > -1).sum()) > 0.85:
+                    cand.append((float(s[i]), m[i], on))
+        cand.sort(key=lambda c: -c[0])
+        kept: list[dict] = []
+        for s, m, on in cand:
+            if all((on & k["on"]).sum() / (on | k["on"]).sum() <= alike for k in kept):
+                kept.append({"score": s, "mask": m, "on": on})
+        return kept
+
+    def suggest(self, rgb: np.ndarray, limit: int = 24) -> list[dict]:
+        out, small = [], cv2.resize(rgb, (SIDE, SIDE), interpolation=cv2.INTER_AREA)
+        for c in self.everything(rgb)[:limit]:
+            full = to_mask(c["mask"], rgb.shape[:2], small)
+            ys, xs = np.nonzero(full)
+            if len(xs):
+                out.append({"score": round(c["score"], 3), "area": float((full > 0).mean()), "mask": full,
                             "box": [int(xs.min()), int(ys.min()), int(xs.max()), int(ys.max())]})
-                if len(out) >= limit:
-                    break
         return sorted(out, key=lambda d: -d["area"])
 
     # --- video -------------------------------------------------------------
-    def start(self, keys: dict[int, tuple[np.ndarray, np.ndarray]]) -> None:
-        """Condition on every approved frame: {frame: (rgb, mask)}."""
-        from transformers import Sam2VideoInferenceSession, Sam2VideoModel
-        t = self.t
-        if self._video is None:
-            self._video = Sam2VideoModel.from_pretrained(self.path, local_files_only=True).to(self.dev).eval()
-        self.s = Sam2VideoInferenceSession(inference_device=self.dev, inference_state_device=self.dev,
-                                           video_storage_device=self.dev, dtype=t.float32)
-        with t.inference_mode(), self._amp():
-            for f, (rgb, mask) in keys.items():
-                self.s.video_height, self.s.video_width = rgb.shape[:2]
-                o = self.s.obj_id_to_idx(1)
-                m = t.from_numpy(cv2.resize(mask, (SIDE, SIDE), interpolation=cv2.INTER_AREA)).float()[None, None]
-                self.s.add_mask_inputs(o, f, (m > 127).float())
-                self.s.obj_with_new_inputs = [1]
-                self._video(inference_session=self.s, frame=self._pixels(rgb), frame_idx=f)
-        self.s.processed_frames.clear()
+    def memory_of(self, features: dict, mask: np.ndarray) -> dict:
+        m = (cv2.resize(mask, (SIDE, SIDE), interpolation=cv2.INTER_AREA) > 127).astype(np.float32)
+        return self._graph("start")(keep=MEMORY, **features, mask=m[None, None])
 
-    def seed(self, rgb: np.ndarray, mask: np.ndarray) -> None:
-        """Key frames were already given to start()."""
+    def find(self, t: Track, features: dict, frame: int, reverse: bool) -> np.ndarray:
+        """Where the object is on the next frame, as 256 x 256 logits. The answer is remembered."""
+        r = self._graph("step")(keep=MEMORY, **features, **t.feeds(frame, reverse))
+        t.recent.append({k: r[k] for k in MEMORY})
+        return r["mask"]
 
-    def step(self, frame: int, rgb: np.ndarray, reverse: bool) -> np.ndarray:
-        t = self.t
-        with t.inference_mode(), self._amp():
-            o = self._video(inference_session=self.s, frame=self._pixels(rgb), frame_idx=frame, reverse=reverse)
-            m = self._to_mask(o.pred_masks[0, 0], rgb.shape[:2])
-        # The model looks back at most 16 frames, so older state can go. Memory stays flat on long clips.
-        self.s.processed_frames.clear()
-        for d in (self.s.output_dict_per_obj[0]["non_cond_frame_outputs"], self.s.frames_tracked_per_obj[0]):
-            for f in [f for f in d if abs(f - frame) > 40 * self.stride]:
-                del d[f]
-        return m
 
-    stride = 1
+def to_mask(logits: np.ndarray, size: tuple[int, int], rgb: np.ndarray | None = None) -> np.ndarray:
+    """A mask of (height, width) from the model's coarse answer. With the picture it was found in, the outline is pulled onto its edges."""
+    h, w = size
+    if rgb is None or not (logits > 0).any():
+        up = cv2.resize(logits.astype(np.float32), (w, h), interpolation=cv2.INTER_LINEAR)
+        return clean((up > 0).astype(np.uint8) * 255)
+    n = logits.shape[0]
+    s = rgb.shape[0] // n
+    ys, xs = np.nonzero(logits > -4)  # only the surroundings of the object need work
+    y0, y1, x0, x1 = max(0, ys.min() - 3), min(n, ys.max() + 4), max(0, xs.min() - 3), min(n, xs.max() + 4)
+    cut = logits[y0:y1, x0:x1].astype(np.float32)
+    up = cv2.resize(cut, None, fx=s, fy=s, interpolation=cv2.INTER_LINEAR)
+    gray = cv2.cvtColor(rgb[y0 * s:y1 * s, x0 * s:x1 * s], cv2.COLOR_RGB2GRAY).astype(np.float32) / 255
+    soft = np.clip(up / 8 + 0.5, 0, 1)
+    fine = guided_filter(gray, soft, 4, 1e-3)
+    sure = np.abs(up) > 6
+    fine[sure] = soft[sure]
+    out = np.zeros(rgb.shape[:2], np.float32)
+    out[y0 * s:y1 * s, x0 * s:x1 * s] = fine
+    return clean((cv2.resize(out, (w, h), interpolation=cv2.INTER_LINEAR) > 0.5).astype(np.uint8) * 255)

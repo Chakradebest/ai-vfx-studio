@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 from PySide6.QtCore import QSize, Qt, QUrl, Signal
-from PySide6.QtGui import QDesktopServices, QIcon, QPixmap
+from PySide6.QtGui import QColor, QDesktopServices, QIcon, QPixmap
 from PySide6.QtWidgets import (
     QButtonGroup,
     QFileDialog,
@@ -22,12 +22,16 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QTableWidget,
     QTableWidgetItem,
+    QTreeWidget,
+    QTreeWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
+from studio import edition
+from studio.ai.models import MODELS, is_installed
+from studio.ai.runtime import describe
 from studio.app import theme
-from studio.app.glass import Flow, Pane
 from studio.app.state import JOB_TITLES, Studio
 from studio.app.widgets import (
     Panel,
@@ -46,43 +50,88 @@ from studio.app.widgets import (
 )
 from studio.compositing.matte import MaskFiles
 from studio.core.errors import StudioError
-from studio.gpu import runtime
-from studio.gpu.models import MODELS, ai_runtime, is_installed
 from studio.gpu.monitor import hardware, usage
 from studio.reconstruction.alignment import rotate_z, set_distance, set_ground, set_origin
 from studio.tracking.solver import UNSOLVED
 
-NO_NVIDIA = ("Apple graphics are used for video decoding and AI. Tracking runs on the CPU." if sys.platform == "darwin" else
-             "No NVIDIA GPU found. Tracking runs on the CPU; AI depth and masks will be slow.")
+
+def many(kind: str) -> str:
+    return kind + ("es" if kind.endswith(("s", "sh", "ch", "x")) else "s")
 
 
-class Tools(Pane):
-    """Exclusive tool buttons bound to Studio.tool, in a capsule of glass over the footage."""
+PARTS = ("ground", "road", "grass", "pavement", "water", "floor", "ceiling", "fence", "stairs", "glass", "food", "apparel")  # words without a plural here
+NO_NVIDIA = ("Apple graphics are used for video decoding and AI. Tracking runs on the processor." if sys.platform == "darwin" else
+             "No NVIDIA graphics card. Tracking runs on the processor. AI uses any other graphics card that is fast enough.")
 
-    def __init__(self, st: Studio, items: list[tuple[str, str, str]], source):
-        super().__init__(radius=23, source=source, texts=("text",))
+
+class Tools(QWidget):
+    """Exclusive tool buttons bound to Studio.tool."""
+
+    def __init__(self, st: Studio, items: list[tuple[str, str, str]]):
+        super().__init__()
         h = QHBoxLayout(self)
-        h.setContentsMargins(6, 5, 6, 5)
+        h.setContentsMargins(0, 0, 0, 0)
         h.setSpacing(2)
-        self.setFixedHeight(46)
         self.group = QButtonGroup(self)
         self.buttons = {}
         for key, icon, tip in items:
-            b = tool(icon, tip, checkable=True, size=19)
-            theme.set_icon(b, icon, "text", "text")
-            b.setFixedSize(44, 36)
-            b.setProperty("flows", True)
-            b.setProperty("quietly", True)
+            b = tool(icon, tip, checkable=True, size=16)
+            b.setFixedSize(30, 26)
             b.clicked.connect(lambda _=False, k=key: st.set_tool(k))
             self.group.addButton(b)
             self.buttons[key] = b
             h.addWidget(b)
-        Flow(self, list(self.buttons.values()), vertical=False)
         st.toolChanged.connect(self._sync)
 
     def _sync(self, t: str) -> None:
         if t in self.buttons:
             self.buttons[t].setChecked(True)
+
+
+class ViewTools(QWidget):
+    """What the 3D view shows, and from where."""
+
+    def __init__(self, cloud):
+        super().__init__()
+        self.cloud = cloud
+        h = QHBoxLayout(self)
+        h.setContentsMargins(0, 0, 0, 0)
+        h.setSpacing(2)
+        self.group = QButtonGroup(self)
+        self.buttons = {}
+        for key, text, tip in (("points", "Points", "The camera path and the tracked points"), ("model", "3D model", "The reconstructed scene"), ("map", "Map", "Everything from above, with names")):
+            b = button(text, lambda k=key: cloud.set_show(k), "chip", tip=tip)
+            b.setCheckable(True)
+            b.setChecked(key == "points")
+            self.group.addButton(b)
+            self.buttons[key] = b
+            h.addWidget(b)
+        h.addSpacing(12)
+        for n in ("corner", "top", "front", "side"):
+            h.addWidget(button(n.capitalize(), lambda n=n: cloud.set_view(n), "quiet", tip=f"Look from the {n}"))
+        cloud.showChanged.connect(self._sync)
+        self._sync()
+
+    def _sync(self) -> None:
+        have = self.cloud.model is not None
+        self.buttons["model"].setEnabled(have)
+        self.buttons["map"].setEnabled(have)
+        self.buttons[self.cloud.show_as].setChecked(True)
+
+
+def _table(rows: list[tuple[str, str]]) -> str:
+    return "<table cellspacing=0 cellpadding=2>" + "".join(
+        f"<tr><td style='color:{theme.T['text3']};padding-right:12px'>{a}</td><td style='color:{theme.T['text']}'>{b}</td></tr>" for a, b in rows) + "</table>"
+
+
+def _detected(m: dict) -> list[tuple[str, str | None]]:
+    """What the app found out about the camera on its own."""
+    d = m.get("detected") or {}
+    lens, fl = d.get("lens"), d.get("flight")
+    ex = [f"f/{d['aperture']:g}" if d.get("aperture") else "", f"1/{d['shutter']:.0f} s" if d.get("shutter") else "", f"ISO {d['iso']:.0f}" if d.get("iso") else ""]
+    return [("Lens, from the picture", f"about {lens['focal_px'] * 36 / m['width']:.0f} mm (full-frame equivalent)" if lens else None),
+            ("Exposure", ", ".join(x for x in ex if x) or None),
+            ("Flight record", f"{fl['path_m']:.0f} m flown, {fl['height_m']:.0f} m high. Gives the scene its real size" if fl else None)]
 
 
 # ------------------------------------------------------------------ media
@@ -97,7 +146,7 @@ class MediaPanel(Panel):
         self.replace = button("Replace footage", win.import_dialog, icon="film", tip="Import other footage into this project")
         self.relink = button("Relink footage", win.relink, icon="link", tip="Choose the new location of the same file")
         self.add(row(self.replace, self.relink, None))
-        self.section("Proxy")
+        self.section("Proxy", False)
         self.proxy = label("", "hint", wrap=True)
         self.size = combo([("960", "960 px"), ("1280", "1280 px"), ("1920", "1920 px")], lambda v: None, "1280")
         self.make = button("Make proxy", lambda: st.run("make_proxy", {"long_side": int(self.size.currentData())}))
@@ -127,7 +176,8 @@ class MediaPanel(Panel):
                 ("Rotation", f"{m['rotation']}°" if m["rotation"] else None), ("Time base", m["time_base"]), ("Timecode", m["timecode"]),
                 ("Camera", " ".join(x for x in (m["camera_make"], m["camera_model"]) if x)), ("Lens", m["lens_model"]),
                 ("Focal length", f"{m['focal_35mm']:g} mm (full-frame equivalent)" if m["focal_35mm"] else
-                 f"{m['focal_mm']:g} mm" if m["focal_mm"] else "Not stated in the file"),
+                 f"{m['focal_mm']:g} mm" if m["focal_mm"] else None),
+                *_detected(m),
                 ("Size", f"{m['size'] / 1e9:.2f} GB" if m["size"] > 1e9 else f"{m['size'] / 1e6:.1f} MB")]
         esc = lambda s: str(s).replace("&", "&amp;").replace("<", "&lt;")  # noqa: E731
         self.facts.setText("<table cellspacing=0 cellpadding=2>" + "".join(
@@ -177,6 +227,14 @@ class TrackingPanel(Panel):
         self.add(field("Quality", self.preset), self.enhance)
 
         self.section("Camera")
+        self.cam_facts = label("", "label", wrap=True)
+        self.cam_facts.setTextFormat(Qt.RichText)
+        self.by_hand = check("Set the camera by hand", self._by_hand, tip="Only needed when you know the lens better than the app")
+        self.add(self.cam_facts, self.by_hand)
+        self.hand = QWidget()
+        hv = QVBoxLayout(self.hand)
+        hv.setContentsMargins(0, 4, 0, 0)
+        hv.setSpacing(6)
         c = lambda k, v: self._set("camera", k, v)  # noqa: E731
         self.mode = combo([("auto", "Estimate"), ("approx", "Roughly known"), ("fixed", "Known exactly"), ("zoom", "Zooms during the shot")],
                           lambda v: (c("mode", v), self.refresh()))
@@ -193,9 +251,12 @@ class TrackingPanel(Panel):
         self.profile = combo([("", "None")], self._profile)
         self.save_lens = button("Save lens from this solve", self._save_lens, "quiet", tip="Reuse this focal length and distortion for other shots with the same lens")
         self.drop_lens = tool("trash-2", "Delete lens profile", self._drop_lens)
-        self.add(field("Lens profile", row(self.profile, self.drop_lens, stretch=0), "A lens measured in an earlier shot"),
+        for w in (field("Lens profile", row(self.profile, self.drop_lens, stretch=0), "A lens measured in an earlier shot"),
                  field("Focal length", self.mode), field("Value", self.focal), field("Sensor width", self.sensor), self.sensors,
-                 field("Distortion", self.dist), field("Rolling shutter", self.shutter), row(self.save_lens, None))
+                 field("Distortion", self.dist), field("Rolling shutter", self.shutter), row(self.save_lens, None)):
+            hv.addWidget(w)
+        self.add(self.hand)
+        self.hand.hide()
 
         self.adv_btn = button("Advanced", self._toggle, "quiet", "chevron-right")
         self.add(row(self.adv_btn, None))
@@ -219,12 +280,12 @@ class TrackingPanel(Panel):
         self.adv.setVisible(False)
         self.add(self.adv)
 
-        self.section("Excluded areas")
+        self.section("Excluded areas", False)
         self.areas = label("", "hint", wrap=True)
         self.clear_areas = button("Remove all areas", self._clear_areas, "quiet")
         self.add(self.areas, row(self.clear_areas, None))
 
-        self.section("Selected points")
+        self.section("Selected points", False)
         self.sel = label("", "hint", wrap=True)
         self.disable = button("Disable", lambda: self._disable(True), tip="Leave these points out of the next solve  Del")
         self.enable = button("Enable", lambda: self._disable(False))
@@ -232,11 +293,11 @@ class TrackingPanel(Panel):
         self.rm_user = button("Remove my points", self._remove_user, "quiet")
         self.add(self.sel, row(self.disable, self.enable, None), row(self.unreliable, self.rm_user, None))
 
-        self.section("Show")
+        self.section("Show", False)
         self.add(check("Points", lambda x: self._show("show_points", x), True), check("Trails", lambda x: self._show("show_trails", x), True),
                  check("Errors, enlarged 10 times", lambda x: self._show("show_errors", x)))
 
-        self.section("Solves")
+        self.section("Solves", True)
         self.solves = QListWidget()
         self.solves.setFixedHeight(150)
         self.solves.setContextMenuPolicy(Qt.CustomContextMenu)
@@ -282,6 +343,43 @@ class TrackingPanel(Panel):
         self.st.project.data["tracking"] = {"preset": v, **{k: x for k, x in self.st.project.data["tracking"].items() if k in ("enhance", "device")}}
         self.st.save()
         self.refresh()
+
+    def _by_hand(self, on: bool) -> None:
+        self.hand.setVisible(on)
+        if not on and self.st.project:
+            c = self.st.project.data["camera"]
+            if c["mode"] != "auto" or c.get("profile") or c["distortion"] != "auto" or c.get("rolling_shutter", "auto") != "auto":
+                from studio.calibration import profiles
+                self.st.checkpoint()
+                profiles.apply(c, None)
+                c.update(mode="auto", distortion="auto", rolling_shutter="auto", focal_mm=None)
+                self.st.save()
+                self.refresh()
+
+    def _camera_facts(self) -> None:
+        """The camera as the app understands it: measured by the solve, otherwise what the file or the picture says."""
+        m, s, c = self.st.project.media, self.st.solve, self.st.project.data["camera"]
+        if not m:
+            self.cam_facts.setText("")
+            return
+        given = c["mode"] != "auto" or bool(c.get("profile"))
+        rows = []
+        if s is not None:
+            sw = c["sensor_width_mm"]
+            mm = s.focal * sw / m["width"]
+            unc = s.meta["focal_uncertainty"]
+            how = "set by you" if s.meta["focal_confidence"] == "given" else f"measured, ±{100 * unc:.1f}%" if unc and s.meta["focal_confidence"] != "unknown" else "estimated"
+            rows = [("Lens", (f"{mm[0]:.1f} mm" if np.ptp(mm) < 1e-6 else f"{mm[0]:.1f} to {mm[-1]:.1f} mm, zooming") + f", {how}"),
+                    ("Distortion", f"{s.k.max_distortion_px():.1f} px at the edge, corrected" if s.k.has_distortion else "None"),
+                    ("Rolling shutter", f"{abs(s.meta['metrics']['readout']):.0%} of a frame, corrected" if s.meta["metrics"].get("readout") else "Not noticeable")]
+        elif m.get("focal_35mm"):
+            rows = [("Lens", f"{m['focal_35mm']:g} mm, stated in the file")]
+        elif (m.get("detected") or {}).get("lens"):
+            rows = [("Lens", f"about {m['detected']['lens']['focal_px'] * 36 / m['width']:.0f} mm, recognized. Measured exactly when you solve")]
+        rows += [(a, b) for a, b in _detected(m)[1:] if b]
+        self.cam_facts.setText(_table(rows) if rows else "The lens, its distortion and the rolling shutter are measured when you press Track and solve.")
+        if given and not self.by_hand.isChecked():
+            self.by_hand.setChecked(True)
 
     def _toggle(self) -> None:
         on = not self.adv.isVisible()
@@ -330,6 +428,7 @@ class TrackingPanel(Panel):
         self.save_lens.setEnabled(st.solve is not None and st.solve.meta["kind"] in ("free", "tripod") and st.solve.meta["focal_confidence"] in ("high", "medium"))
         self.focal.setEnabled(c["mode"] != "auto" and not name)
         self._result()
+        self._camera_facts()
         n, lay = len(d["exclude_regions"]), [x.name for x in st.project.layers() if x.exclude_from_tracking]
         self.areas.setText(("No areas. " if not n else f"{n} drawn. ") + (f"Masks: {', '.join(lay)}. " if lay else "") +
                            "Draw around moving people, cars or screens with the area tool, or exclude a mask layer in Masking.")
@@ -358,20 +457,10 @@ class TrackingPanel(Panel):
         self.verdict.setText({"good": "Good solve", "usable": "Usable solve", "poor": "Poor solve"}[m["quality"]] +
                              {"tripod": ", tripod shot", "static": ", still camera", "zoom": ", zoom"}.get(meta["kind"], ""))
         set_role(self.verdict, {"good": "good", "usable": "warn", "poor": "bad"}[m["quality"]])
-        sw = self.st.project.data["camera"]["sensor_width_mm"]
-        mm = s.focal * sw / self.st.project.media["width"]
-        lens = f"{mm[0]:.1f} mm" if np.ptp(mm) < 1e-6 else f"{mm[0]:.1f} to {mm[-1]:.1f} mm"
-        unc = meta["focal_uncertainty"]
-        conf = meta["focal_confidence"]
-        rows = [("Error", f"{m['rms_px']:.2f} px"), ("Focal length", lens),
-                ("Certainty", conf.capitalize() + (f", ±{100 * unc:.1f}%" if unc and conf not in ("given", "unknown") else "")),
+        rows = [("Error", f"{m['rms_px']:.2f} px"),
                 ("Frames solved", f"{m['solved_ratio']:.0%}" + (f", {m['interpolated']:,} interpolated" if m["interpolated"] else "")),
-                ("Points", f"{m['points']:,}"), ("Parallax", f"{m['parallax_deg']:.1f}°" if meta["kind"] in ("free", "zoom") else "None"),
-                ("Distortion", f"{s.k.max_distortion_px():.1f} px at the edge" if s.k.has_distortion else "None")]
-        if m.get("readout"):
-            rows.append(("Rolling shutter", f"{abs(m['readout']):.0%} of a frame, corrected"))
-        html = "<table cellspacing=0 cellpadding=2>" + "".join(
-            f"<tr><td style='color:{theme.T['text3']};padding-right:14px'>{a}</td><td style='color:{theme.T['text']}'>{b}</td></tr>" for a, b in rows) + "</table>"
+                ("Points", f"{m['points']:,}"), ("Parallax", f"{m['parallax_deg']:.1f}°" if meta["kind"] in ("free", "zoom") else "None")]
+        html = _table(rows)
         for w in meta["warnings"]:
             html += f"<p style='margin:8px 0 0;color:{theme.T['warn']}'>{w['message']}</p><p style='margin:2px 0 0;color:{theme.T['text2']}'>{w['hint']}</p>"
         self.result.setText(html)
@@ -447,13 +536,34 @@ class TrackingPanel(Panel):
 
 # ------------------------------------------------------------------ reconstruction
 class ScenePanel(Panel):
-    def __init__(self, st: Studio, cloud):
+    def __init__(self, st: Studio, cloud, win):
         super().__init__()
-        self.st, self.cloud = st, cloud
-        self.info = label("", "label", wrap=True)
+        self.st, self.cloud, self.win = st, cloud, win
+        self.section("Build the scene")
+        self.build = button("Build scene", self._build, "primary", "box", tip="Reconstruct everything the camera saw as separate, named objects")
+        self.detail = combo([("preview", "Fast"), ("balanced", "Balanced"), ("high", "Detailed, takes longer")], lambda v: None, edition.QUALITY)
+        self.build_note = label("", "hint", wrap=True)
+        self.add(self.build, field("Detail", self.detail), self.build_note)
+        self.objects_box = self.section("Objects")
+        self.list = QTreeWidget()
+        self.list.setHeaderHidden(True)
+        self.list.setRootIsDecorated(True)
+        self.list.setIndentation(14)
+        self.list.setSelectionMode(QTreeWidget.ExtendedSelection)
+        self.list.setMinimumHeight(260)
+        self.list.itemChanged.connect(self._checked)
+        self.list.itemSelectionChanged.connect(self._chosen)
+        self.list.itemDoubleClicked.connect(lambda i, _: self._rename() if i.data(0, Qt.UserRole) else None)
+        self.fact = label("", "label", wrap=True)
+        self.fact.setTextFormat(Qt.RichText)
+        self.b_mask = button("Make a mask", self._mask, icon="layers", tip="Outline this object in the footage and add it as a mask layer")
+        self.b_name = button("Rename", self._rename)
+        self.b_join = button("Join", self._join, tip="Make one object of the selected ones")
+        self.add(self.list, self.fact, row(self.b_mask, self.b_name, self.b_join, None, spacing=4))
         self.section("Scene")
+        self.info = label("", "label", wrap=True)
         self.add(self.info)
-        self.section("Pick points")
+        self.section("Ground, origin and size", False)
         self.pick = check("Pick points in the 3D view", self._picking)
         self.count = label("", "hint", wrap=True)
         self.add(self.pick, self.count)
@@ -463,19 +573,132 @@ class ScenePanel(Panel):
         self.dist = number(1.0, 0.0001, 100000, lambda v: None, " m", 3, 0.1)
         self.b_scale = button("Set distance", self._scale, tip="Real distance between two picked points")
         self.add(field("Distance", self.dist), row(self.b_scale, button("Clear picks", self._clear, "quiet"), None))
-        self.add(label("One camera cannot measure real size. Pick two points whose distance you know, such as the width of a door.", "hint", wrap=True))
-        self.section("Orientation")
+        self.add(label("Pick two points whose distance you know, such as the width of a door, to give the scene its real size. Drone footage with a flight record gets it automatically.", "hint", wrap=True))
         self.add(row(button("Turn left", lambda: self._turn(5), tip="Turn the scene 5° around the vertical axis"),
                      button("Turn right", lambda: self._turn(-5)), button("Automatic", self._auto, "quiet", tip="Detect the floor and direction again"), None))
-        self.section("View")
-        self.add(row(*[button(n.capitalize(), lambda n=n: cloud.set_view(n), "quiet") for n in ("corner", "top", "front", "side")], None, spacing=2))
+        self.section("View", False)
         self.cam = check("Look through the camera", self._through)
-        self.color = combo([("footage", "Footage colors"), ("confidence", "Confidence"), ("error", "Error")], self._color)
+        self.color = combo([("footage", "Footage colors"), ("objects", "One color per kind"), ("confidence", "Confidence of points"), ("error", "Error of points")], self._color)
         self.conf = slider(0, 100, 0, self._conf, name="Minimum confidence")
         self.add(self.cam, field("Color", self.color), field("Min. confidence", self.conf))
         cloud.picked.connect(lambda _: self.refresh())
+        cloud.objectClicked.connect(self._from_view)
         for s in (st.solveChanged, st.projectChanged):
             s.connect(self.refresh)
+        cloud.modelLoaded.connect(self._fill)
+        st.jobChanged.connect(lambda j: self._ready() if j is None or j.get("stage") == "Starting" else None)
+        self._fill()
+
+    # --- the model ---------------------------------------------------------
+    def _build(self) -> None:
+        self.st.run("build_scene", {"preset": self.detail.currentData()})
+
+    def _ready(self) -> None:
+        s = self.st.solve
+        free = s is not None and s.meta["kind"] in ("free", "zoom")
+        self.build.setEnabled(free and self.st.media_ok() and not self.st.busy)
+        self.build_note.setText("The camera did not move through this shot, so distances cannot be measured." if s is not None and not free else
+                                "Measures the whole scene and splits it into buildings, trees, cars, furniture and so on. The export takes it to Blender.")
+        n = len(self.chosen())
+        self.b_mask.setEnabled(n == 1 and not self.st.busy)
+        self.b_name.setEnabled(n == 1)
+        self.b_join.setEnabled(n > 1)
+
+    def _fill(self) -> None:
+        self._filling = True
+        self.list.clear()
+        m = self.cloud.model
+        self.objects_box.setVisible(m is not None)
+        if m is not None:
+            kinds: dict[str, list] = {}
+            for e in m["meta"]["objects"]:
+                kinds.setdefault(e["kind"], []).append(e)
+            for kind, es in sorted(kinds.items(), key=lambda q: -sum(e["area"] for e in q[1])):
+                top = QTreeWidgetItem(self.list) if len(es) > 1 else None
+                if top:
+                    top.setText(0, f"{kind.capitalize()}, {len(es)} parts" if kind in PARTS else f"{many(kind).capitalize()}, {len(es)}")
+                    top.setFlags(top.flags() | Qt.ItemIsUserCheckable | Qt.ItemIsAutoTristate)
+                for e in es:
+                    i = QTreeWidgetItem(top or self.list)
+                    i.setText(0, e["name"])
+                    i.setData(0, Qt.UserRole, e["id"])
+                    i.setFlags(i.flags() | Qt.ItemIsUserCheckable)
+                    i.setCheckState(0, Qt.Unchecked if e["hidden"] else Qt.Checked)
+                    pm = QPixmap(12, 12)
+                    pm.fill(QColor(e["color"]))
+                    i.setIcon(0, QIcon(pm))
+        self._filling = False
+        self._chosen()
+
+    _filling = False
+
+    def _items(self) -> list:
+        out = []
+        for k in range(self.list.topLevelItemCount()):
+            t = self.list.topLevelItem(k)
+            out += [t.child(j) for j in range(t.childCount())] or [t]
+        return out
+
+    def chosen(self) -> list[dict]:
+        ids = {i.data(0, Qt.UserRole) for i in self.list.selectedItems()}
+        return [e for e in self.cloud.model["meta"]["objects"] if e["id"] in ids] if self.cloud.model else []
+
+    def _chosen(self) -> None:
+        if self._filling:
+            return
+        es = self.chosen()
+        self.cloud.set_chosen({e["id"] for e in es})
+        u = "m" if self.st.project and self.st.project.data["scene"]["metric"] else "units"
+        if len(es) == 1:
+            e = es[0]
+            rows = [("Size", " × ".join(f"{v:.1f}" for v in e["size"][:2]) + f" {u}, {e['size'][2]:.1f} {u} high"), ("Nearest to the camera", f"{e['distance']:.1f} {u}")]
+            self.fact.setText(_table(rows) + ("<p>Not seen by the camera. This surface is filled in.</p>" if e.get("guessed") else ""))
+        else:
+            self.fact.setText(f"{len(es)} selected" if es else "Click an object here, in the model or on the map.")
+        self._ready()
+
+    def _from_view(self, oid: str, add: bool) -> None:
+        for i in self._items():
+            if i.data(0, Qt.UserRole) == oid:
+                if not add:
+                    self.list.clearSelection()
+                i.setSelected(not (add and i.isSelected()))
+                self.list.scrollToItem(i)
+                return
+        if not add:
+            self.list.clearSelection()
+
+    def _checked(self, i, _col) -> None:
+        if self._filling:
+            return
+        oid = i.data(0, Qt.UserRole)
+        if oid:
+            self.cloud.edit_object(oid, hidden=i.checkState(0) == Qt.Unchecked)
+
+    def _rename(self) -> None:
+        es = self.chosen()
+        if len(es) == 1:
+            t, ok = QInputDialog.getText(self, "Rename object", "Name", QLineEdit.Normal, es[0]["name"])
+            if ok and t.strip():
+                self.cloud.edit_object(es[0]["id"], name=t.strip()[:60])
+                self._fill()
+
+    def _join(self) -> None:
+        from studio.scene.build import merge
+        ids = [e["id"] for e in self.chosen()]
+        if len(ids) > 1:
+            merge(self.st.project.path(self.st.project.data["model"]["active"]), ids)
+            self.cloud.load_model(True)
+
+    def _mask(self) -> None:
+        e = self.chosen()[0]
+        self.st.checkpoint()
+        x = self.st.project.new_layer(e["name"])
+        self.st.layer_id = x.id
+        self.st.save()
+        self.st.layersChanged.emit()
+        self.win.go("masking")
+        self.st.run("mask_object", {"object": e["id"], "layer": x.id})
 
     def _through(self, v):
         self.cloud.through_camera = v
@@ -501,6 +724,7 @@ class ScenePanel(Panel):
     def refresh(self) -> None:
         s = self.st.solve
         self.body.setEnabled(s is not None)
+        self._ready()
         n = len(self.cloud.picks)
         self.b_ground.setEnabled(n >= 3)
         self.b_origin.setEnabled(n == 1)
@@ -571,7 +795,10 @@ class MaskPanel(Panel):
         self.prop = button("Propagate through the clip", self._propagate, "primary", "layers")
         self.keybtn = button("Approve this frame", self._approve, tip="Make the current result a key frame that guides propagation  K")
         self.unkey = button("Remove key frame", self._unkey, "quiet")
-        for w in (self.state, self.confirm, self.prop, row(self.keybtn, self.unkey, None)):
+        self.every = combo([("", "Every frame"), ("2", "Every second frame, for slower computers")], lambda v: None, "2" if edition.LIGHT else "")
+        self.every.setToolTip("Skipped frames are filled in between their neighbours")
+        self.all = button("Propagate all layers together", self._propagate_all, tip="Several layers take little longer than one")
+        for w in (self.state, self.confirm, self.prop, self.all, field("Speed", self.every), row(self.keybtn, self.unkey, None)):
             v.addWidget(w)
         self.visible = check("Show", lambda x: self._set("visible", x))
         self.occ = check("Covers 3D objects", lambda x: self._set("occluder", x), tip="Exported to Blender as a foreground layer")
@@ -596,13 +823,13 @@ class MaskPanel(Panel):
         for w in (field("Order", self.order), self.dist_row, self.order_note):
             v.addWidget(w)
         self.add(self.edit)
-        self.section("Engine")
-        self.engine = combo([("auto", "Best installed")] + [(m.id, m.title) for m in MODELS.values() if m.task == "segmentation"] +
-                            [("classic", "Classic, no AI")], self._engine)
+        self.section("Model", False)
+        self.engine = combo([("auto", "Automatic")] + [(m.id, m.title) for m in MODELS.values() if m.task == "segmentation"] +
+                            [("classic", "Without AI")], self._engine)
         self.eng_note = label("", "hint", wrap=True)
         self.suggest = button("Find objects on this frame", lambda: st.run("mask_suggest", {"frame": st.frame, "engine": st.project.data.get("mask_engine", "auto")}), icon="sparkles")
-        self.add(field("Engine", self.engine), self.eng_note, row(self.suggest, None))
-        self.section("Brush")
+        self.add(field("Model", self.engine), self.eng_note, row(self.suggest, None))
+        self.section("Brush", False)
         self.brush = slider(2, 400, 40, lambda x: viewer.set_brush(x), name="Brush size")
         self.add(field("Size", self.brush, "Also with [ and ]"))
         for s in (st.layersChanged, st.projectChanged, st.frameChanged, st.solveChanged):
@@ -670,8 +897,8 @@ class MaskPanel(Panel):
         self.engine.setCurrentIndex(max(0, self.engine.findData(eng)))
         sam = [m for m in MODELS.values() if m.task == "segmentation" and is_installed(m.id)]
         missing = eng in MODELS and not is_installed(eng)
-        self.eng_note.setText("This model is not downloaded. Get it in Diagnostics." if missing else
-                              "No AI model is installed, so the classic engine is used. It suits clear, simple objects. Get SAM in Diagnostics." if not sam and eng == "auto" else "")
+        self.eng_note.setText("This model is not downloaded. Get it in System." if missing else
+                              "No AI model is installed, so simple outlines without AI are used. Get a model in System." if not sam and eng == "auto" else "")
         self.eng_note.setVisible(bool(self.eng_note.text()))
         self.suggest.setEnabled(bool(sam) and eng != "classic" and not busy)
         if x is None:
@@ -688,6 +915,8 @@ class MaskPanel(Panel):
                            f"{len(keys)} key frame{'s' if len(keys) != 1 else ''}, mask on {n:,} of {b - a + 1:,} frames.")
         self.prop.setVisible(not prev)
         self.prop.setEnabled(bool(len(keys)) and not busy)
+        self.all.setVisible(not prev and sum(bool(q.keyframes) for q in st.project.layers()) > 1)
+        self.all.setEnabled(not busy)
         self.keybtn.setEnabled(has and not is_key and not prev)
         self.unkey.setEnabled(is_key)
         for w, v in ((self.visible, x.visible), (self.occ, x.occluder), (self.excl, x.exclude_from_tracking), (self.refine, x.refine_edges), (self.invert, x.invert)):
@@ -766,7 +995,16 @@ class MaskPanel(Panel):
         self.st.masksChanged.emit(self.st.layer_id)
 
     def _propagate(self) -> None:
-        self.st.run("mask_propagate", {"layer": self.st.layer_id, "engine": self.st.project.data.get("mask_engine", "auto")})
+        self._run([self.st.layer_id])
+
+    def _propagate_all(self) -> None:
+        self._run([x.id for x in self.st.project.layers() if x.keyframes])
+
+    def _run(self, ids: list[str]) -> None:
+        q = {"layers": ids, "engine": self.st.project.data.get("mask_engine", "auto")}
+        if self.every.currentData():
+            q["step"] = int(self.every.currentData())
+        self.st.run("mask_propagate", q)
 
 
 # ------------------------------------------------------------------ depth
@@ -776,7 +1014,7 @@ class DepthPanel(Panel):
         self.st, self.viewer = st, viewer
         self.go = button("Estimate depth", lambda: st.run("depth", {"preset": self.preset.currentData()}), "primary", "mountain")
         self.note = label("", "hint", wrap=True)
-        self.preset = combo([("preview", "Preview: fastest"), ("balanced", "Balanced"), ("high", "High detail")], lambda v: None, "balanced")
+        self.preset = combo([("preview", "Preview: fastest"), ("balanced", "Balanced"), ("high", "High detail")], lambda v: None, edition.QUALITY)
         self.add(self.go, self.note, field("Quality", self.preset))
         self.section("Result")
         self.state = label("", "label", wrap=True)
@@ -785,7 +1023,7 @@ class DepthPanel(Panel):
         self.section("View")
         self.add(field("Opacity", slider(0, 100, 100, self._opacity, name="Depth opacity")),
                  label("Bright is near, dark is far. Colors are scaled per frame for viewing only.", "hint", wrap=True))
-        self.section("What this depth is")
+        self.section("What this depth is", False)
         self.add(label("The model judges which surfaces are nearer. It does not measure distance. The studio scales its result with the solved points, "
                        "so it lines up with the 3D scene, and shows the remaining error. Use it for approximate occlusion. For clean edges, use masks.", "label", wrap=True))
         for s in (st.depthChanged, st.projectChanged, st.solveChanged, st.mediaChanged):
@@ -805,7 +1043,7 @@ class DepthPanel(Panel):
         mid = st.project.data["depth"]["model"]
         ok = is_installed(mid)
         self.go.setEnabled(ok and st.media_ok() and not st.busy)
-        self.note.setText("" if ok else f"{MODELS[mid].title} is not downloaded. Get it in Diagnostics ({MODELS[mid].size / 1e6:.0f} MB).")
+        self.note.setText("" if ok else f"{MODELS[mid].title} is not downloaded. Get it in System ({MODELS[mid].size / 1e6:.0f} MB).")
         self.note.setVisible(not ok)
         rel = st.project.data["depth"].get("active")
         m = read_json(st.project.path(rel, "depth.json"), None) if rel else None
@@ -830,10 +1068,10 @@ class DepthPanel(Panel):
 # ------------------------------------------------------------------ export
 class ExportPage(Panel):
     PARTS = [("camera", "Solved camera"), ("points", "Point cloud"), ("plate", "Footage"), ("masks", "Mask layers"), ("depth", "Depth maps"),
-             ("occluders", "Occluder geometry")]
+             ("occluders", "Occluder geometry"), ("model", "Reconstructed scene, when it is built")]
 
     def __init__(self, st: Studio):
-        super().__init__()
+        super().__init__(page=True)
         self.st = st
         self.body.setMaximumWidth(760)
         self.setAlignment(Qt.AlignHCenter)
@@ -869,7 +1107,7 @@ class ExportPage(Panel):
         self.b_addon = button("Install add-on in Blender", lambda: st.run("install_addon", {}), icon="download")
         self.add(label("1. Install the add-on once with the button below. Or in Blender: Edit, Preferences, Add-ons, Install from Disk, then choose the vfx_tracking_studio zip file.\n"
                        "2. In the 3D view press N, open the VFX Studio tab and choose Import project.\n"
-                       "3. Select scene.json in the folder above. Add your 3D objects and render.", "label", wrap=True),
+                       "3. Select scene.json in the folder above. Add your 3D objects and render.\n4. For the reconstructed scene, press Import the scene in the same tab.", "label", wrap=True),
                  row(self.b_addon, button("Show the add-on file", self._addon, icon="package-open"), None))
         for s in (st.projectChanged, st.solveChanged, st.layersChanged, st.depthChanged, st.rangeChanged, st.mediaChanged):
             s.connect(self.refresh)
@@ -940,6 +1178,7 @@ class ExportPage(Panel):
             r = e["result"]["export"]
             parts = [f"{r['frames']:,} frames", f"{r['points']:,} points", f"{r['masks']} mask layer{'s' if r['masks'] != 1 else ''}"]
             parts += ["depth"] if r["depth"] else []
+            parts += [f"a scene of {r['model']:,} objects"] if r.get("model") else []
             parts += [f"{r['occluders']} occluder{'s' if r['occluders'] != 1 else ''}"] if r["occluders"] else []
             self.done.setText("Exported " + ", ".join(parts) + ".")
         elif job == "install_addon" and e["type"] == "result":
@@ -957,12 +1196,12 @@ class ExportPage(Panel):
 # ------------------------------------------------------------------ diagnostics
 class DiagnosticsPage(Panel):
     def __init__(self, st: Studio):
-        super().__init__()
+        super().__init__(page=True)
         self.st = st
         self.setAlignment(Qt.AlignHCenter)
         self.body.setMaximumWidth(860)
         self.v.setContentsMargins(24, 24, 24, 24)
-        self.add(label("Diagnostics", "title"))
+        self.add(label("System", "title"))
         self.section("Now")
         self.live = label("", "label", wrap=True)
         self.live.setFont(theme.font(13, tabular=True))
@@ -971,7 +1210,9 @@ class DiagnosticsPage(Panel):
         self.hw = label("", "label", wrap=True, select=True)
         self.add(self.hw)
         self.section("AI models")
-        self.add(label("Models run on this computer. Nothing you import is uploaded. Downloads come from Hugging Face and are checked against a fixed checksum.", "hint", wrap=True))
+        self.engine = label("", "label", wrap=True)
+        self.b_check = button("Check the graphics card again", self._recheck, "quiet", tip="After a driver update, or when AI jobs are slower than expected")
+        self.add(self.engine, row(self.b_check, None), label("Models run on this computer. Nothing you import is uploaded. Downloads come from this project's releases on GitHub and are checked against a fixed checksum.", "hint", wrap=True))
         self.models = QWidget()
         self.mv = QVBoxLayout(self.models)
         self.mv.setContentsMargins(0, 0, 0, 0)
@@ -1014,26 +1255,24 @@ class DiagnosticsPage(Panel):
 
     def _models(self) -> None:
         clear(self.mv)
-        rt = ai_runtime() if not hasattr(self, "_rt") else self._rt
-        self._rt = rt
-        if rt["torch"] is None:
-            self.mv.addWidget(label("The AI components are not installed. Run: uv sync --extra ai", "warn", wrap=True))
-        if runtime.is_offered():
-            size = sum(w["size"] for w in runtime.wheels()) / 1e9
-            on = rt["device"] == "cuda"
-            act = label("In use" if on else "Restart the studio to use it", "good") if runtime.is_ready() else button("Download", lambda: self.st.run("download_gpu", {}), icon="download")
-            act.setEnabled(runtime.is_ready() or not self.st.busy)
-            self.mv.addWidget(row(label(f"NVIDIA GPU support for AI\nMakes masks and depth many times faster. {size:.1f} GB from pytorch.org and pypi.org, with NVIDIA libraries under NVIDIA's license. "
-                                        "Tracking and decoding already use the GPU without it.", wrap=True), act, stretch=0))
+        d = describe()
+        self.engine.setText(f"AI runs on: {d['name']}." + ("" if d["ready"] else " Details are in worker.log.") + "".join(f"\n{k}: {v}" for k, v in d.get("checks", {}).items()))
         for m in MODELS.values():
             have = is_installed(m.id)
             text = label(f"{m.title}\n{m.note} {m.size / 1e6:.0f} MB, {m.license}.", wrap=True)
-            act = label("Installed", "good") if have else button("Download", lambda i=m.id: self.st.run("download_model", {"model": i}), icon="download")
+            act = label("Included" if m.included and have else "Installed", "good") if have else button("Download", lambda i=m.id: self.st.run("download_model", {"model": i}), icon="download")
             if not have:
                 act.setEnabled(not self.st.busy)
             page = tool("info", "Open the model page and license", lambda u=m.page: QDesktopServices.openUrl(QUrl(u)))
             self.mv.addWidget(row(text, page, act, stretch=0))
         self.b_run.setEnabled(not self.st.busy)
+
+    def _recheck(self) -> None:
+        from studio.storage.files import app_home
+        (app_home() / "gpu-check.json").unlink(missing_ok=True)
+        self.st.worker.shutdown()
+        self._models()
+        self.st.notice.emit("info", "The next AI job checks the graphics card again.", "It takes a few seconds longer once.")
 
     def _job(self, job: str, e: dict) -> None:
         self.table.setRowCount(0)
@@ -1058,7 +1297,7 @@ class HomePage(Panel):
     opened = Signal(str)
 
     def __init__(self, st: Studio, win):
-        super().__init__()
+        super().__init__(page=True)
         self.st, self.win = st, win
         self.setAlignment(Qt.AlignHCenter)
         self.body.setMaximumWidth(900)
@@ -1122,4 +1361,4 @@ class HomePage(Panel):
             m.exec(self.recent.mapToGlobal(pos))
 
 
-__all__ = ["DepthPanel", "DiagnosticsPage", "ExportPage", "HomePage", "MaskPanel", "MediaPanel", "ScenePanel", "Tools", "TrackingPanel", "UNSOLVED"]
+__all__ = ["DepthPanel", "DiagnosticsPage", "ExportPage", "HomePage", "MaskPanel", "MediaPanel", "ScenePanel", "Tools", "TrackingPanel", "UNSOLVED", "ViewTools"]

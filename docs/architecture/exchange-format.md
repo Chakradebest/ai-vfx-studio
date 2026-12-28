@@ -20,6 +20,9 @@ unchanged. A newer major version is refused with a message; older minor versions
 ## Conventions
 
 - World: right-handed, Z up. Units are meters when `scene.metric` is true, otherwise arbitrary.
+- `model` (optional, since 0.2.0): the reconstructed scene. `file` is an npz with `vertices`, `faces`, `owner` (object index per triangle), `still` (index into `views`, -1: none), `uv`
+  (per triangle corner, 0 to 65535, origin at the bottom left) and `rgb` per vertex. `objects` is a JSON file with `views` (source frames) and `objects`. `stills` is a folder with one
+  undistorted JPEG per view, named by its frame.
 - `scene.floor` (optional, since 0.1.4) is true when Z = 0 is a floor found in the footage or set by the user. When false, Z = 0 is only a guess.
 - `matrix_world`: camera to world, row-major, for column vectors. Camera axes: x right, y up, looking along -Z (Blender).
 - Pixels: (0, 0) is the top-left corner of the image, the center of the first pixel is (0.5, 0.5), y down.

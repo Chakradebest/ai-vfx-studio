@@ -1,9 +1,5 @@
 import sys
 
-from studio.gpu.runtime import activate
-
-activate()  # before anything imports torch
-
-from studio.app.main import main  # noqa: E402
+from studio.app.main import main
 
 sys.exit(main())

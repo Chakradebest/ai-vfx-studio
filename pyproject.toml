@@ -1,6 +1,6 @@
 [project]
 name = "ai-vfx-studio"
-version = "0.1.4"
+version = "0.2.0"
 description = "AI Motion Tracking & Blender VFX Studio: local, GPU-accelerated camera tracking for Blender"
 readme = "README.md"
 license = "GPL-3.0-or-later"
@@ -18,13 +18,14 @@ dependencies = [
   "openexr>=3.3",
   "imageio-ffmpeg>=0.6",
   "sounddevice>=0.5",
+  "onnxruntime-directml>=1.24; sys_platform == 'win32'",
+  "onnxruntime-webgpu>=1.27; sys_platform != 'win32'",
 ]
 
 [project.optional-dependencies]
 gpu = ["warp-lang>=1.7"]
-ai = ["torch>=2.8", "transformers>=5.0", "safetensors"]
-# The same, with the CPU build of PyTorch. The packaged app uses it; see scripts/vfx_studio.spec.
-ai-cpu = ["torch>=2.8", "transformers>=5.0", "safetensors"]
+# Only for scripts/export_models.py, which converts models for the app.
+models = ["torch>=2.8", "transformers>=5.0", "safetensors", "timm", "pillow", "onnx", "onnxscript"]
 
 [project.scripts]
 vfx-studio = "studio.app.main:main"
@@ -41,20 +42,13 @@ build-backend = "hatchling.build"
 packages = ["studio"]
 
 [[tool.uv.index]]
-name = "pytorch-cu132"
-url = "https://download.pytorch.org/whl/cu132"
-explicit = true
-
-[[tool.uv.index]]
 name = "pytorch-cpu"
 url = "https://download.pytorch.org/whl/cpu"
 explicit = true
 
 [tool.uv.sources]
-torch = [
-  { index = "pytorch-cu132", extra = "ai", marker = "sys_platform != 'darwin'" },
-  { index = "pytorch-cpu", extra = "ai-cpu", marker = "sys_platform != 'darwin'" },
-]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform != 'darwin'" }]
 
 [tool.uv]
 environments = [
@@ -62,7 +56,6 @@ environments = [
   "sys_platform == 'linux' and platform_machine == 'x86_64'",
   "sys_platform == 'darwin' and platform_machine == 'arm64'",
 ]
-conflicts = [[{ extra = "ai" }, { extra = "ai-cpu" }]]
 
 [tool.ruff]
 line-length = 110
@@ -76,5 +69,5 @@ testpaths = ["tests"]
 markers = [
   "blender: needs a Blender install",
   "gpu: needs a CUDA GPU",
-  "models: needs downloaded AI models",
+  "models: needs the AI models",
 ]

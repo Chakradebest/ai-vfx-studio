@@ -15,6 +15,7 @@ import re
 import shutil
 import subprocess
 import time
+from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -23,7 +24,12 @@ import numpy as np
 
 from studio import __version__
 from studio.compositing.matte import MaskFiles, finish, mask_size
-from studio.compositing.occlusion import layer_distance, layer_points, make_occluder
+from studio.compositing.occlusion import (
+    layer_distance,
+    layer_points,
+    make_occluder,
+    surface_points,
+)
 from studio.core.camera import Intrinsics, to_blender_camera
 from studio.core.errors import StudioError
 from studio.core.transforms import apply_similarity, cv_poses_to_blender, decompose_similarity
@@ -115,12 +121,22 @@ def _encode_plate(info, pts, first, last, k: Intrinsics, mode: str, out: Path, c
     if k.has_distortion:
         maps = cv2.convertMaps(*k.undistort_map(), cv2.CV_16SC2)
     deep = mode == "prores"
-    s = FrameStream(info, pts, first, last, size=(w, h), pix="rgb48" if deep else "rgb24", queue_size=6)
+    # The usual 8-bit footage keeps its color planes: faster, and no color is ever converted.
+    planes = mode == "h264" and info["kind"] == "video" and info.get("pix_fmt") in ("yuv420p", "yuvj420p", "nv12") and not info["rotation"] and not (w % 2 or h % 2)
+    s = FrameStream(info, pts, first, last, size=(w, h), pix="rgb48" if deep else "yuv420p" if planes else "rgb24", queue_size=6)
+    half = cv2.convertMaps(*k.undistort_map(w // 2, h // 2), cv2.CV_16SC2) if planes and maps else None
     out.mkdir(parents=True, exist_ok=True)
 
     def fix(item):
         f, img = item
-        if maps:
+        if maps and planes:
+            c = img[h:].reshape(2, h // 2, w // 2)
+            out = np.empty_like(img)
+            out[:h] = cv2.remap(img[:h], *maps, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+            for i in (0, 1):
+                out[h:].reshape(2, h // 2, w // 2)[i] = cv2.remap(c[i], *half, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
+            img = out
+        elif maps:
             img = cv2.remap(img, *maps, cv2.INTER_CUBIC, borderMode=cv2.BORDER_REPLICATE)
         return f, img
 
@@ -143,19 +159,35 @@ def _encode_plate(info, pts, first, last, k: Intrinsics, mode: str, out: Path, c
         enc = ["-c:v", "prores_ks", "-profile:v", "3", "-vendor", "apl0"]
         fmt = "yuv422p10le"
     elif has_encoder("h264_nvenc") and w <= 4096:
-        enc, fmt = ["-c:v", "h264_nvenc", "-preset", "p5", "-rc", "constqp", "-qp", "12", "-g", "12", "-bf", "0"], "yuv420p"
+        enc, fmt = ["-c:v", "h264_nvenc", "-preset", "p4", "-rc", "constqp", "-qp", "12", "-g", "12", "-bf", "0"], "yuv420p"
     else:
         enc, fmt = ["-c:v", "libx264", "-preset", "fast", "-crf", "10", "-g", "12", "-bf", "0"], "yuv420p"
     fps = f"{info['fps_num']}/{info['fps_den']}"
-    p = popen([tool("ffmpeg"), "-y", "-v", "error", "-nostdin", "-f", "rawvideo", "-pix_fmt", "rgb48le" if deep else "rgb24",
-               "-s", f"{w}x{h}", "-r", fps, "-i", "pipe:0", "-vf",
-               f"scale=out_color_matrix=bt709:out_range=tv,format={fmt}", *enc, "-colorspace", "bt709",
-               "-color_primaries", "bt709", "-color_trc", "bt709", str(out / name)], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
+    if planes:  # the copy says about its colors what the original says; said of the input too, or FFmpeg would convert
+        c = info["color"]
+        tags = [x for o, v in (("-colorspace", c.get("space")), ("-color_primaries", c.get("primaries")), ("-color_trc", c.get("transfer")), ("-color_range", c.get("range"))) if v for x in (o, v)]
+    else:
+        tags = ["-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709"]
+    p = popen([tool("ffmpeg"), "-y", "-v", "error", "-nostdin", "-f", "rawvideo", "-pix_fmt", "rgb48le" if deep else "yuv420p" if planes else "rgb24",
+               "-s", f"{w}x{h}", "-r", fps, *(tags if planes else []), "-i", "pipe:0", *([] if planes else ["-vf", f"scale=out_color_matrix=bt709:out_range=tv,format={fmt}"]), *enc, *tags, str(out / name)], stdin=subprocess.PIPE, stderr=subprocess.PIPE)
     try:
-        for n, item in enumerate(s, 1):
-            ctx.check()
-            p.stdin.write(fix(item)[1].tobytes())
-            ctx.progress(n / len(s), f"Frame {item[0]}")
+        with ThreadPoolExecutor(6) as ex:  # removing the distortion of 4K frames is the slow part
+            waiting, n = deque(), 0
+
+            def write_next() -> None:
+                nonlocal n
+                f, img = waiting.popleft().result()
+                p.stdin.write(memoryview(np.ascontiguousarray(img)).cast("B"))
+                n += 1
+                ctx.progress(n / len(s), f"Frame {f}")
+
+            for item in s:
+                ctx.check()
+                waiting.append(ex.submit(fix, item))
+                if len(waiting) >= 8:
+                    write_next()
+            while waiting:
+                write_next()
         p.stdin.close()
         err = p.stderr.read()
         if p.wait():
@@ -236,7 +268,7 @@ def export_scene(project: Project, target: Path, ctx: JobContext | None = None) 
             "scene": {"metric": bool(project.data["scene"]["metric"]), "scale_note": project.data["scene"].get("scale_note", ""),
                       "floor": bool(project.data["scene"].get("floor", "detected floor" in project.data["scene"].get("scale_note", ""))),
                       "solver_to_scene": align.tolist(), "kind": solve.meta["kind"], "typical_distance": _typical(solve, scale)},
-            "points": None, "plate": None, "masks": [], "depth": None, "occluders": [],
+            "points": None, "plate": None, "masks": [], "depth": None, "occluders": [], "model": None,
             "solve": {"id": solve.meta["id"], "metrics": solve.meta["metrics"], "warnings": solve.meta["warnings"],
                       "status_codes": {str(a): b for a, b in STATUS_NAMES.items()}},
             "models": [], "settings": {"tracking": project.data["tracking"], "camera": project.data["camera"]},
@@ -274,6 +306,8 @@ def export_scene(project: Project, target: Path, ctx: JobContext | None = None) 
             _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, align, scale, undist, ctx)
         if "depth" in inc and project.data["depth"].get("active"):
             _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undist, ctx)
+        if "model" in inc and project.data.get("model", {}).get("active"):
+            _export_model(project, tmp, man, align, ctx)
         write_json(tmp / exchange.MANIFEST_NAME, man)
         bad = exchange.validate(man, str(tmp))
         if bad:
@@ -348,6 +382,8 @@ def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, a
                 entry = {"id": x.id, "name": x.name, "pattern": f"masks/{x.id}/{{frame:06d}}.png", "order": order,
                          "color": x.color, "depth_mode": "front", "model": x.engine}
                 dist = layer_distance(solve, idx, x)
+                if dist is None and x.depth_mode == "auto" and (model := _model_vertices(project, align)) is not None:
+                    dist = layer_distance(solve, idx, x, surface_points(solve, files, x, info, model))
                 if dist:
                     v = dist["distance"][first - int(solve.frames[0]):last - int(solve.frames[0]) + 1] * scale
                     np.save(tmp / f"data/distance_{x.id}.npy", v.astype(np.float32))
@@ -409,6 +445,42 @@ def _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undis
                     "source": "monocular estimate scaled to the camera solve", "median_relative_error": float(np.median(e)) if len(e) else None,
                     "far": float(min(far * scale, 60000))}
     man["models"].append({"id": meta["model"], "use": "depth"})
+
+
+def _model_vertices(project, align) -> np.ndarray | None:
+    """The reconstructed scene in solver units, when there is one for the active solve."""
+    rel = (project.data.get("model") or {}).get("active")
+    if not rel or not (project.path(rel) / "objects.json").exists():
+        return None
+    from studio.scene.build import load
+    a, meta = load(project.path(rel), align)
+    if meta["solve"] != project.data["active_solve"]:
+        return None
+    guessed = [e["index"] for e in meta["objects"] if e.get("guessed")]
+    v = a["vertices"][np.unique(a["faces"][~np.isin(a["owner"], guessed)])]
+    return apply_similarity(np.linalg.inv(align), v)
+
+
+def _export_model(project, tmp, man, align, ctx) -> None:
+    from studio.scene.build import load
+    folder = project.path(project.data["model"]["active"])
+    if not (folder / "objects.json").exists():
+        ctx.warn("model_missing", "The scene model was not found and is left out.", "Build it again in Scene.")
+        return
+    with ctx.stage("Exporting the scene model"):
+        a, meta = load(folder, align)
+        if meta["solve"] != project.data["active_solve"]:
+            ctx.warn("model_stale", "The scene model belongs to another solve and is left out.", "Build it again in Scene.")
+            return
+        meta["objects"] = [e for e in meta["objects"] if not e["hidden"]]
+        on = np.isin(a["owner"], [e["index"] for e in meta["objects"]])
+        for k in ("faces", "owner", "still", "uv"):
+            a[k] = a[k][on]
+        (tmp / "model").mkdir()
+        np.savez(tmp / "model/model.npz", **a)
+        write_json(tmp / "model/objects.json", {k: meta[k] for k in ("views", "voxel", "objects")})
+        shutil.copytree(folder / "stills", tmp / "model/stills")
+        man["model"] = {"file": "model/model.npz", "objects": "model/objects.json", "stills": "model/stills", "count": len(meta["objects"]), "faces": int(on.sum())}
 
 
 def _publish(tmp: Path, target: Path) -> None:

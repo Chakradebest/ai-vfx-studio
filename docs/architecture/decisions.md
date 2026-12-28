@@ -34,3 +34,13 @@ Made 2026-12-23 on the machine described in `docs/environment.md`.
    unless tracked points of something nearer explain the click better. All surfaces around the click are compared, and a nearer one whose points enclose it
    hides those behind. When a second surface is nearly as likely, the answer is marked unsure.
 18. **Analytics:** none. PostHog was optional and nothing in the application needs it.
+19. **ONNX Runtime instead of PyTorch.** The packaged app ran AI on the CPU unless the user found and started a 2.3 GB download, and only NVIDIA cards worked. ONNX Runtime
+    with DirectML or WebGPU is about 25 MB, comes with the app and uses every graphics card. Default DirectML picks the first adapter, which on laptops is the slow one, so
+    the high-performance adapter is asked for.
+20. **A graphics card must prove itself.** Drivers differ. At first use, answer and speed are compared with the CPU, and the verdict is kept until card or driver change.
+21. **EdgeTAM is the default for masks.** On a 4K drone clip it agreed with SAM 2.1 Small and Base+ about as well (IoU 0.92 to 0.93) as those agree with each other (0.93 to 0.94), at
+    a sixth of the time. SAM 2.1 stays available.
+22. **Stereo first, AI depth second.** The scene model measures distances between views with a plane sweep that has no trained weights. AI depth only guides it on plain surfaces and fills
+    gaps, bent to fit the measurements around it.
+23. **The model's estimate of the lens never overrides the solve.** On realistic clips it was 3 to 6% off, on abstract test rooms up to 50%.
+24. **No glass.** It made the window take its colors from the footage, so themes seemed to do nothing, and it cost time on every frame.

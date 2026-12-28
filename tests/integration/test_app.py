@@ -16,6 +16,16 @@ from studio.storage.project import Project
 from tests.fixtures.clips import clip
 
 
+@pytest.fixture(autouse=True)
+def no_hidden_errors(monkeypatch):
+    """Qt only prints errors that happen while it calls Python. Here they make the test fail."""
+    import sys
+    caught = []
+    monkeypatch.setattr(sys, "excepthook", lambda t, v, tb: caught.append("".join(__import__("traceback").format_exception(t, v, tb))))
+    yield
+    assert not caught, caught[0]
+
+
 @pytest.fixture(scope="module")
 def win(tmp_path_factory):
     from studio.app import theme
@@ -216,10 +226,18 @@ def test_appearance_changes_at_once_and_is_kept(win):
     until(lambda: theme.T["accent"] == "#FF9F70")
     QApplication.processEvents()
     assert win.grab().toImage() != before and look.load().theme == "sunset"
-    for b in d.surface.group.buttons() + d.preset.group.buttons() + d.mode.group.buttons():
+    # The whole window changes, also while footage is shown.
+    win.go("tracking")
+    QApplication.processEvents()
+    seen = set()
+    for t in ("graphite", "gummy-bear", "treehouse", "deep-ocean", "blackout"):
+        d.swatches[t].click()
+        QApplication.processEvents()
+        q = win.grab().toImage()
+        seen.add((q.pixelColor(q.width() // 2, 4).name(), q.pixelColor(q.width() - 6, q.height() // 2).name()))
+    assert len(seen) == 5
+    for b in d.mode.group.buttons():
         b.click()
-    d.sliders["frost"].setValue(70)
-    until(lambda: look.load().glass["frost"] == 70)
     for key in ("tracking", "scene", "masking", "depth", "export", "diagnostics", "home"):  # everything draws in the new look
         win.go(key)
         win.grab()

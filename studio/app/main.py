@@ -8,8 +8,7 @@ import traceback
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-import numpy as np
-from PySide6.QtCore import QSettings, QSize, Qt, QTimer
+from PySide6.QtCore import QSettings, Qt, QTimer
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (
     QApplication,
@@ -21,17 +20,18 @@ from PySide6.QtWidgets import (
     QMenuBar,
     QMessageBox,
     QProgressBar,
+    QSizePolicy,
     QSplitter,
     QStackedWidget,
+    QToolButton,
     QVBoxLayout,
     QWidget,
 )
 
-from studio import __version__
+from studio import __version__, edition
 from studio.app import sounds, theme
 from studio.app.appearance import Appearance, app_icon
 from studio.app.cloud import CloudView
-from studio.app.glass import Backdrop, Corners, Flow, LiquidTool, Pane
 from studio.app.help import HelpPage
 from studio.app.panels import (
     DepthPanel,
@@ -43,22 +43,21 @@ from studio.app.panels import (
     ScenePanel,
     Tools,
     TrackingPanel,
+    ViewTools,
 )
 from studio.app.state import JOB_TITLES, Studio
 from studio.app.timeline import Timeline
 from studio.app.viewer import Viewer
-from studio.app.widgets import label, seconds, set_role, tool
+from studio.app.widgets import area, label, seconds, set_role, tool
 from studio.core.errors import StudioError
 from studio.gpu.monitor import usage
 from studio.media.probe import IMAGE_EXT, VIDEO_EXT
 from studio.storage.files import app_home
 from studio.storage.project import Project
 
-GAP = 10
-NAME = "AI Motion Tracking & Blender VFX Studio"
-SPACES = [("home", "Home", "house"), ("media", "Media", "film"), ("tracking", "Tracking", "crosshair"), ("scene", "Scene", "move-3d"),
-          ("masking", "Masking", "layers"), ("depth", "Depth", "mountain"), ("export", "Export", "package-open"), ("diagnostics", "Diagnostics", "activity"),
-          ("help", "Help", "circle-help")]
+NAME = edition.NAME
+SPACES = [("home", "Home"), ("media", "Media"), ("tracking", "Tracking"), ("scene", "Scene"), ("masking", "Masking"), ("depth", "Depth"), ("export", "Export"),
+          ("diagnostics", "System"), ("help", "Help")]
 ALWAYS = ("home", "diagnostics", "help")  # these need no project
 
 
@@ -69,18 +68,14 @@ class Notices(QWidget):
         super().__init__(parent)
         self.v = QVBoxLayout(self)
         self.v.setContentsMargins(0, 0, 0, 0)
-        self.v.setSpacing(6)
+        self.v.setSpacing(4)
         self.items: list[tuple[str, QWidget]] = []
-
-    @staticmethod
-    def _none(_):
-        return None
 
     def push(self, level: str, text: str, hint: str) -> None:
         for t, w in list(self.items):
             if t == text or (level == "info" and w.property("level") == "info"):
                 self._remove(w)
-        w = Pane(radius=16, source=self._none)
+        w = area("notice")
         w.setProperty("level", level)
         h = QHBoxLayout(w)
         h.setContentsMargins(12, 10, 8, 10)
@@ -129,35 +124,61 @@ class Notices(QWidget):
 
 
 class Stage(QWidget):
-    """Viewer or 3D view with floating controls."""
+    """The picture or the 3D view, with its tools docked above."""
 
     def __init__(self, st: Studio):
         super().__init__()
         self.st = st
-        self.stack = QStackedWidget(self)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(0, 0, 0, 0)
+        v.setSpacing(0)
         self.viewer, self.cloud = Viewer(st), CloudView(st)
+        self.track_tools = Tools(st, [("none", "hand", "Move the view  V"), ("select", "mouse-pointer-2", "Select points  S"),
+                                      ("add", "circle-dot", "Add a tracking point  A"), ("region", "pentagon", "Draw an area to ignore  R")])
+        self.mask_tools = Tools(st, [("none", "hand", "Move the view  V"), ("click", "mouse-pointer-2", "Click an object  S"),
+                                     ("box", "square-dashed", "Box around an object  B"), ("brush", "brush", "Paint  P"), ("erase", "eraser", "Erase  E")])
+        self.view_tools = ViewTools(self.cloud)
+        self.bar = area("strip")
+        self.bar.setFixedHeight(34)
+        h = QHBoxLayout(self.bar)
+        h.setContentsMargins(6, 0, 10, 0)
+        h.setSpacing(6)
+        for t in (self.track_tools, self.mask_tools, self.view_tools):
+            h.addWidget(t)
+        self.note = label("", "hint")
+        h.addWidget(self.note, 1)
+        v.addWidget(self.bar)
+        self.stack = QStackedWidget()
         self.stack.addWidget(self.viewer)
         self.stack.addWidget(self.cloud)
-        self.empty = label("", "label", wrap=True)
+        v.addWidget(self.stack, 1)
+        self.empty = QLabel("", self.stack)
+        self.empty.setWordWrap(True)
         self.empty.setAlignment(Qt.AlignCenter)
-        self.empty.setParent(self)
-        self.track_tools = Tools(st, [("none", "hand", "Move the view  V"), ("select", "mouse-pointer-2", "Select points  S"),
-                                      ("add", "circle-dot", "Add a tracking point  A"), ("region", "pentagon", "Draw an area to ignore  R")], self.viewer.behind)
-        self.mask_tools = Tools(st, [("none", "hand", "Move the view  V"), ("click", "mouse-pointer-2", "Click an object  S"),
-                                     ("box", "square-dashed", "Box around an object  B"), ("brush", "brush", "Paint  P"), ("erase", "eraser", "Erase  E")], self.viewer.behind)
-        for t in (self.track_tools, self.mask_tools):
-            t.setParent(self)
-        self.corners = Corners(self)
+        self.empty.setStyleSheet(f"color: {theme.STAGE['text2']}")
+        st.toolChanged.connect(lambda _: self.describe())
 
-    def resizeEvent(self, _) -> None:
-        self.stack.setGeometry(self.rect())
-        self.empty.setGeometry(self.rect().adjusted(60, 0, -60, 0))
-        self.corners.setGeometry(self.rect())
-        self.corners.raise_()
-        for t in (self.track_tools, self.mask_tools):
-            t.adjustSize()
-            t.move((self.width() - t.width()) // 2, self.height() - t.height() - 16)
-            t.raise_()
+    def show_for(self, space: str) -> None:
+        self.track_tools.setVisible(space == "tracking")
+        self.mask_tools.setVisible(space == "masking")
+        self.view_tools.setVisible(space == "scene")
+        self.space = space
+        self.describe()
+
+    space = "media"
+
+    def describe(self) -> None:
+        """What the mouse does now, in one line."""
+        t = {"tracking": {"none": "Drag to move the picture", "select": "Drag around points to select them", "add": "Click a sharp corner to follow it",
+                          "region": "Click around the area, double-click to close it"},
+             "masking": {"none": "Drag to move the picture", "click": "Click the object. Right-click a part that does not belong", "box": "Drag a box around the object",
+                         "brush": "Paint over the object. [ and ] change the size", "erase": "Paint away what does not belong"}}.get(self.space, {}).get(self.st.tool, "")
+        m = self.st.project.media if self.st.project else None
+        self.note.setText(t or (f"{Path(m['path']).name}    {m['width']} × {m['height']}    {m['fps']:.4g} fps" if m and self.space in ("media", "depth") else ""))
+
+    def resizeEvent(self, e) -> None:
+        super().resizeEvent(e)
+        self.empty.setGeometry(60, 0, max(10, self.stack.width() - 120), self.stack.height())
 
 
 class Window(QMainWindow):
@@ -171,20 +192,12 @@ class Window(QMainWindow):
         self.settings = QSettings(str(app_home() / "window.ini"), QSettings.IniFormat)
         self.space = "home"
 
-        root = self.backdrop = Backdrop()
+        root = QWidget()
         self.setCentralWidget(root)
         outer = QVBoxLayout(root)
-        outer.setContentsMargins(GAP, 4 if sys.platform != "darwin" else GAP, GAP, GAP)
-        outer.setSpacing(GAP - 2)
-        if sys.platform == "darwin":
-            self.bar_menu = self.menuBar()
-        else:  # part of the window's picture instead of a strip above it
-            self.bar_menu = QMenuBar()
-            outer.addWidget(self.bar_menu)
-        mid = QHBoxLayout()
-        mid.setSpacing(GAP)
-        outer.addLayout(mid, 1)
-        mid.addWidget(self._rail())
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        outer.addWidget(self._top())
 
         self.stage = Stage(st)
         self.viewer, self.cloud = self.stage.viewer, self.stage.cloud
@@ -192,24 +205,24 @@ class Window(QMainWindow):
         left = QWidget()
         lv = QVBoxLayout(left)
         lv.setContentsMargins(0, 0, 0, 0)
-        lv.setSpacing(GAP)
+        lv.setSpacing(0)
         lv.addWidget(self.stage, 1)
         self.transport = self._transport()
-        low = Pane(root, 18)
+        low = area("low")
         bv = QVBoxLayout(low)
-        bv.setContentsMargins(4, 2, 4, 2)
+        bv.setContentsMargins(0, 0, 0, 0)
         bv.setSpacing(0)
         bv.addWidget(self.transport)
         bv.addWidget(self.timeline)
         lv.addWidget(low)
 
         self.inspect = QStackedWidget()
-        side = Pane(root, 22)
-        side.setMinimumWidth(316)
+        side = area("side")
+        side.setMinimumWidth(300)
         sv = QVBoxLayout(side)
-        sv.setContentsMargins(4, 6, 4, 6)
+        sv.setContentsMargins(1, 0, 0, 0)
         sv.addWidget(self.inspect)
-        self.panels = {"media": MediaPanel(st, self), "tracking": TrackingPanel(st, self.viewer), "scene": ScenePanel(st, self.cloud),
+        self.panels = {"media": MediaPanel(st, self), "tracking": TrackingPanel(st, self.viewer), "scene": ScenePanel(st, self.cloud, self),
                        "masking": MaskPanel(st, self.viewer, self.timeline), "depth": DepthPanel(st, self.viewer)}
         for p in self.panels.values():
             self.inspect.addWidget(p)
@@ -218,8 +231,8 @@ class Window(QMainWindow):
         self.split.addWidget(side)
         self.split.setStretchFactor(0, 1)
         self.split.setCollapsible(0, False)
-        self.split.setHandleWidth(GAP)
-        self.split.setSizes([1100, 340])
+        self.split.setHandleWidth(1)
+        self.split.setSizes([1140, 340])
 
         self.pages = QStackedWidget()
         self.home, self.export, self.diag = HomePage(st, self), ExportPage(st), DiagnosticsPage(st)
@@ -227,13 +240,13 @@ class Window(QMainWindow):
         self.sheets = {}
         for w in (self.home, self.split, self.export, self.diag, self.help):
             if w is not self.split:
-                q = Pane(root, 22)
+                q = area("page")
                 qv = QVBoxLayout(q)
-                qv.setContentsMargins(4, 6, 4, 6)
+                qv.setContentsMargins(0, 0, 0, 0)
                 qv.addWidget(w)
                 self.sheets[w], w = q, q
             self.pages.addWidget(w)
-        mid.addWidget(self.pages, 1)
+        outer.addWidget(self.pages, 1)
         outer.addWidget(self._status())
         self.notices = Notices(self.pages)
 
@@ -248,8 +261,6 @@ class Window(QMainWindow):
         st.mediaChanged.connect(lambda: self._frame(st.frame))
         st.jobChanged.connect(self._job)
         st.jobFinished.connect(self._finished)
-        st.projectChanged.connect(lambda: self.backdrop.set_frame(None))
-        self.viewer.framed.connect(self.backdrop.set_frame)
         self.play_timer = QTimer(self, timeout=self._play_step)
         self.play_timer.setTimerType(Qt.PreciseTimer)
         self.tick = QTimer(self, interval=1500, timeout=self._usage)
@@ -263,47 +274,49 @@ class Window(QMainWindow):
         self._project()
 
     # --- construction ------------------------------------------------------
-    def _rail(self) -> QWidget:
-        w = Pane(self.backdrop, 22)
-        w.setFixedWidth(88)
-        v = QVBoxLayout(w)
-        v.setContentsMargins(8, 10, 8, 10)
-        v.setSpacing(2)
+    def _top(self) -> QWidget:
+        """Menus, the pages in the order of the work, and what is always there."""
+        w = area("top")
+        w.setFixedHeight(36)
+        h = QHBoxLayout(w)
+        h.setContentsMargins(4, 0, 6, 0)
+        h.setSpacing(0)
+        if sys.platform == "darwin":
+            self.bar_menu = self.menuBar()
+        else:
+            self.bar_menu = QMenuBar()
+            self.bar_menu.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Expanding)
+            h.addWidget(self.bar_menu)
+            h.addSpacing(18)
         g = QButtonGroup(self)
         self.rail = {}
-        for i, (key, text, ic) in enumerate(SPACES):
-            b = LiquidTool()
-            b.setProperty("flows", True)
-            b.setProperty("quietly", True)
-            b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
+        for i, (key, text) in enumerate(SPACES):
+            b = QToolButton()
+            b.setProperty("kind", "tab")
             b.setText(text)
-            theme.set_icon(b, ic, "text2", "text")
-            b.setIconSize(QSize(20, 20))
             b.setCheckable(True)
-            b.setFixedSize(72, 52)
+            b.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Expanding)
             b.setToolTip(f"{text}  Ctrl+{i + 1}")
-            b.clicked.connect(lambda _=False, k=key: self.go(k))
+            b.setAccessibleName(text)
+            b.clicked.connect(lambda _=False, k=key: (sounds.play("flow"), self.go(k)))
             g.addButton(b)
             self.rail[key] = b
             if key == "diagnostics":
-                v.addStretch(1)
-            v.addWidget(b)
-        Flow(w, list(self.rail.values()), vertical=True)
-        b = LiquidTool()
-        b.setProperty("flows", True)
-        b.setToolButtonStyle(Qt.ToolButtonTextUnderIcon)
-        b.setText("Look")
-        theme.set_icon(b, "palette")
-        b.setIconSize(QSize(20, 20))
-        b.setFixedSize(72, 52)
-        b.setToolTip("Themes, glass, app icon and sounds  Ctrl+,")
+                h.addStretch(1)
+            h.addWidget(b)
+        b = QToolButton()
+        b.setProperty("kind", "tab")
+        b.setText("Preferences")
+        b.setAccessibleName("Preferences")
+        b.setSizePolicy(QSizePolicy.Maximum, QSizePolicy.Expanding)
+        b.setToolTip("Color theme, app icon and sounds  Ctrl+,")
         b.clicked.connect(lambda: self.appearance())
-        v.addWidget(b)
+        h.addWidget(b)
         return w
 
     def _transport(self) -> QWidget:
         w = QWidget()
-        w.setFixedHeight(40)
+        w.setFixedHeight(32)
         h = QHBoxLayout(w)
         h.setContentsMargins(12, 0, 12, 0)
         h.setSpacing(2)
@@ -328,10 +341,10 @@ class Window(QMainWindow):
         return w
 
     def _status(self) -> QWidget:
-        w = Pane(self.backdrop, 17)
-        w.setFixedHeight(34)
+        w = area("bottom")
+        w.setFixedHeight(26)
         h = QHBoxLayout(w)
-        h.setContentsMargins(14, 0, 14, 0)
+        h.setContentsMargins(12, 0, 12, 0)
         h.setSpacing(10)
         self.job_label = label("Ready", "label")
         self.bar = QProgressBar()
@@ -370,11 +383,11 @@ class Window(QMainWindow):
         e = self.bar_menu.addMenu("Edit")
         act(e, "Undo", st.undo, "Ctrl+Z")
         act(e, "Redo", st.redo, "Ctrl+Shift+Z")
-        v = self.bar_menu.addMenu("Workspace")
-        for i, (key, text, _) in enumerate(SPACES[:-1]):
+        v = self.bar_menu.addMenu("Page")
+        for i, (key, text) in enumerate(SPACES[:-1]):
             act(v, text, lambda k=key: self.go(k), f"Ctrl+{i + 1}")
         v.addSeparator()
-        act(v, "Appearance…", self.appearance, "Ctrl+,")
+        act(v, "Preferences…", self.appearance, "Ctrl+,")
         h = self.bar_menu.addMenu("Help")
         act(h, "Tutorial and help", lambda: self.go("help"), "Ctrl+9")
         h.addSeparator()
@@ -389,10 +402,6 @@ class Window(QMainWindow):
         self.setWindowIcon(app_icon())
         QApplication.setWindowIcon(app_icon())
         _title_bar(self)
-        img = self.viewer.rgb if self.st.project else None
-        self.backdrop._photo = None
-        self.backdrop.set_frame(img if isinstance(img, np.ndarray) else None)
-        self.backdrop.rebuild()
         if self.st.project:
             for p in self.panels.values():
                 if hasattr(p, "refresh"):
@@ -400,7 +409,7 @@ class Window(QMainWindow):
             self.export.refresh()
         self.home.refresh()
         self.diag._models()
-        for w in (self.viewer, self.cloud, self.timeline, self.stage.corners):
+        for w in (self.viewer, self.cloud, self.timeline):
             w.update()
 
     # --- navigation --------------------------------------------------------
@@ -418,8 +427,7 @@ class Window(QMainWindow):
                 self.viewer.set_mode(key)
             self.timeline.set_lane({"masking": "masks"}.get(key, "solve"))
             self.st.set_tool({"tracking": "select", "masking": "click"}.get(key, "none"))
-            self.stage.track_tools.setVisible(key == "tracking")
-            self.stage.mask_tools.setVisible(key == "masking")
+            self.stage.show_for(key)
         else:
             self.pages.setCurrentWidget(self.sheets[{"home": self.home, "export": self.export, "diagnostics": self.diag, "help": self.help}[key]])
             self.st.set_tool("none")
@@ -685,8 +693,8 @@ class Window(QMainWindow):
 
     def _about(self) -> None:
         QMessageBox.information(self, "About", f"{NAME} {__version__}\nFree software under the GNU GPL, version 3 or later.\n\nAll processing happens on this computer.\n\nBuilt with COLMAP and Ceres (BSD), OpenCV (Apache-2.0), "
-                                "PyTorch (BSD), NVIDIA Warp (Apache-2.0), Qt for Python (LGPL-3.0), FFmpeg (GPL), OpenEXR (BSD), Lucide icons (ISC).\n"
-                                "Models: SAM 2.1 and Depth Anything V2 Small (Apache-2.0).\n\nFull notices are in THIRD_PARTY_NOTICES.md.")
+                                "ONNX Runtime (MIT), NVIDIA Warp (Apache-2.0), Qt for Python (LGPL-3.0), FFmpeg (GPL), OpenEXR (BSD), Lucide icons (ISC).\n"
+                                "Models: EdgeTAM, SAM 2.1, Depth Anything V2 and 3 Small (Apache-2.0), UPerNet ConvNeXt (MIT).\n\nFull notices are in THIRD_PARTY_NOTICES.md.")
 
     def closeEvent(self, e) -> None:
         if self.st.busy and QMessageBox.question(self, "Quit", "A job is running. Finished frames are kept and it can continue later. Quit now?") != QMessageBox.Yes:
@@ -710,7 +718,7 @@ def _title_bar(w) -> None:
             set_ = ctypes.windll.dwmapi.DwmSetWindowAttribute
             v = ctypes.c_int(int(theme.is_dark()))
             set_(int(w.winId()), 20, ctypes.byref(v), 4)
-            r, g, b = (int(x) for x in w.backdrop.picture[0].mean(0)) if w.backdrop.picture is not None else theme.C["canvas"]
+            r, g, b = theme.C["canvas"]
             v = ctypes.c_int(r | g << 8 | b << 16)  # Windows 11 paints the title bar in the window's own color
             set_(int(w.winId()), 35, ctypes.byref(v), 4)
         except (OSError, AttributeError):
@@ -730,7 +738,7 @@ def main() -> int:
     app.setApplicationName(NAME)
     if sys.platform == "win32":  # its own taskbar button and icon instead of Python's
         import ctypes
-        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Chakradebest.VFXStudio")
+        ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("Chakradebest.VFXStudio" + ("Light" if edition.LIGHT else ""))
     theme.apply(app)
     app.setWindowIcon(app_icon())
     w = Window()

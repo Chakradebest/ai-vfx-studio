@@ -1,0 +1,134 @@
+"""Finds out about the camera without asking: what the file states, what a drone recorded, and what the picture itself shows.
+
+Three sources, best first: facts in the file (lens, exposure), the flight record of a drone (movement in meters, which gives the real
+size of the scene), and an AI estimate of the lens from the picture. The estimate only helps where the camera solve cannot measure the
+lens; a measured lens always wins. Positions are stored in meters from the first one. Coordinates are never kept.
+"""
+
+from __future__ import annotations
+
+import re
+
+import numpy as np
+
+from studio.core.transforms import umeyama
+from studio.media.ffmpeg import run, tool
+
+_NUM = r"(-?\d+(?:\.\d+)?)"
+
+
+def _srt(info: dict) -> str:
+    """The subtitle track in which many drones store their flight record."""
+    if info["kind"] != "video":
+        return ""
+    r = run([tool("ffmpeg"), "-v", "error", "-i", info["path"], "-map", "0:s:0", "-f", "srt", "pipe:1"], timeout=60)
+    return r.stdout.decode(errors="replace") if r.returncode == 0 else ""
+
+
+def parse_record(text: str) -> dict | None:
+    """Flight record as {"time", "track" (east, north, up in meters from the start), "iso", "aperture", "shutter", "focal_35mm"}."""
+    t, lat, lon, up = [], [], [], []
+    facts: dict = {}
+    for block in re.split(r"\n\s*\n", text.replace("\r", "")):
+        clock = re.search(r"(\d+):(\d+):(\d+)[,.](\d+)\s*-->", block)
+        if not clock:
+            continue
+        h, m, s, ms = (int(x) for x in clock.groups())
+        for key, pattern in (("iso", rf"\biso\s*:?\s*{_NUM}"), ("aperture", rf"(?:\bF/|\bfnum\s*:\s*){_NUM}"), ("focal_35mm", rf"\bfocal_len\s*:\s*{_NUM}"),
+                             ("shutter", rf"(?:\bSS\s+|\bshutter\s*:\s*1/){_NUM}")):
+            if key not in facts and (q := re.search(pattern, block, re.I)):
+                facts[key] = float(q[1])
+        a = re.search(rf"\[\s*latitude\s*:\s*{_NUM}\s*\]\s*\[\s*long?t?itude\s*:\s*{_NUM}\s*\]", block, re.I)
+        b = re.search(rf"\bGPS\s*\(\s*{_NUM}\s*,\s*{_NUM}\s*(?:,|\))", block)
+        z = re.search(rf"\b(?:rel_alt\s*:\s*|H\s+){_NUM}", block)
+        if not (a or b) or not z:
+            continue
+        la, lo = (float(a[1]), float(a[2])) if a else (float(b[2]), float(b[1]))
+        if abs(la) < 1e-6 and abs(lo) < 1e-6 or abs(la) > 90:  # no satellite fix
+            continue
+        t.append(h * 3600 + m * 60 + s + ms / 1000), lat.append(la), lon.append(lo), up.append(float(z[1]))
+    if facts.get("aperture", 0) > 64:  # some models write hundredths
+        facts["aperture"] /= 100
+    if facts.get("focal_35mm", 0) > 1200:
+        facts["focal_35mm"] /= 10
+    if len(t) < 2:
+        return facts or None
+    la, lo = np.array(lat), np.array(lon)
+    r = 6371008.8
+    track = np.stack([np.radians(lo - lo[0]) * r * np.cos(np.radians(la[0])), np.radians(la - la[0]) * r, np.array(up)], 1)
+    keep = np.r_[True, np.diff(t) > 1e-3]
+    return {**facts, "time": np.array(t)[keep], "track": track[keep]}
+
+
+def lens(info: dict, pts, looks: int = 6) -> dict | None:
+    """Focal length in pixels as an AI model reads it from the picture, and how much its answers differ."""
+    from studio.ai.models import is_installed, model_path
+    from studio.ai.runtime import Graph, available, trusted
+    from studio.depth.estimator import prepare
+    from studio.media.stream import FrameStream
+    if not available() or not is_installed("depth-anything-3-small"):
+        return None
+    f = model_path("depth-anything-3-small") / "model.onnx"
+    w, h = info["width"], info["height"]
+    s = 518 / max(w, h)
+    size = tuple(max(14, round(v * s / 14) * 14) for v in (w, h))
+    one = {"batch_size": 1, "num_images": 1}
+    x = prepare(np.random.default_rng(0).integers(0, 255, (1, 294, 518, 3), np.uint8))[None]
+    g = trusted("depth-anything-3-small/model", f, {**one, "height": 294, "width": 518}, {"pixel_values": x}, close=0.2)
+    if size != (518, 294):
+        g = Graph(f, {**one, "height": size[1], "width": size[0]}, gpu=g.gpu is not None)
+    out = []
+    n = info["frame_count"]
+    for k in np.unique(np.linspace(0, n - 1, looks + 2)[1:-1].astype(int)):
+        _, img = next(iter(FrameStream(info, pts, int(k), int(k), 1, size, "rgb24")))
+        out.append(float(g(pixel_values=prepare(img[None])[None])["intrinsics"][0, 0, 0, 0]) * w / size[0])
+    v = np.array(out)
+    mid = float(np.median(v))
+    return {"focal_px": mid, "spread": float(np.percentile(v, 80) - np.percentile(v, 20)) / mid}
+
+
+def detect(info: dict, pts) -> tuple[dict, dict | None]:
+    """(facts for the project file, flight record or None)."""
+    rec = parse_record(_srt(info)) or {}
+    out = {k: rec[k] for k in ("iso", "aperture", "shutter", "focal_35mm") if rec.get(k)}
+    if not info.get("focal_35mm") and out.get("focal_35mm"):
+        info["focal_35mm"] = out["focal_35mm"]
+    if not info.get("focal_35mm"):
+        seen = lens(info, pts)
+        if seen and seen["spread"] < 0.3 and 0.2 < seen["focal_px"] / max(info["width"], info["height"]) < 5:
+            out["lens"] = seen
+    track = {"time": rec["time"], "track": rec["track"]} if "time" in rec else None
+    if track:
+        out["flight"] = {"seconds": float(np.ptp(track["time"])), "height_m": float(np.median(track["track"][:, 2])),
+                         "path_m": float(np.linalg.norm(np.diff(track["track"], axis=0), axis=1).sum())}
+    return out, track
+
+
+def real_scale(centers: np.ndarray, times: np.ndarray, record: dict) -> dict | None:
+    """How many meters one scene unit is, from the solved camera path and the flight record. None when the record cannot tell.
+
+    Both paths are the same curve in different coordinates. The record lags behind by up to a few seconds, so the shift is searched too.
+    """
+    rt, track = record["time"], record["track"]
+    if len(rt) < 5 or np.linalg.norm(np.ptp(track, axis=0)) < 8:  # satellites are only good to a few meters
+        return None
+    best = None
+    for lag in np.arange(-3, 3.01, 0.25):
+        t = rt + lag
+        on = (t >= times[0]) & (t <= times[-1])
+        if on.sum() < 5:
+            continue
+        c = np.stack([np.interp(t[on], times, centers[:, k]) for k in range(3)], 1)
+        w = np.ones(on.sum(), bool)
+        for _ in range(4):
+            s, r, m = umeyama(c[w], track[on][w])
+            e = np.linalg.norm(s * c @ r.T + m - track[on], axis=1)
+            w = e <= max(1e-6, 2.5 * np.median(e))
+            if w.sum() < 5:
+                break
+        err = float(np.median(e))
+        if best is None or err < best[0]:
+            best = err, float(s), float(np.linalg.norm(np.std(track[on], axis=0))), int(on.sum())
+    if best is None or best[0] > 0.12 * best[2]:
+        return None
+    return {"scale": best[1], "error_m": best[0], "uncertainty": max(0.01, 2 * best[0] / best[2] / np.sqrt(max(1, best[3] / 6)))}

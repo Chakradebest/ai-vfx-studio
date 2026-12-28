@@ -10,10 +10,11 @@ from pathlib import Path
 import numpy as np
 import psutil
 
+from studio.ai.models import is_installed
+from studio.ai.runtime import available
 from studio.core.transforms import umeyama
 from studio.diagnostics.report import environment
 from studio.diagnostics.synthetic import make_scene, write_video
-from studio.gpu.models import ai_runtime, is_installed
 from studio.gpu.monitor import usage
 from studio.jobs.context import JobContext
 from studio.media.ffmpeg import has_encoder, run, tool
@@ -129,12 +130,12 @@ def run_benchmark(ctx: JobContext | None = None, quick: bool = True, report: Pat
         add("Focal length error", 100 * abs(sv.focal[0] / (820 * 4) - 1), "%")
         add("Largest camera position error", 100 * float(e.max() / np.linalg.norm(np.diff(gc, axis=0), axis=1).sum()), "% of path")
         p.data["range"] = [0, 239]
-        if ai_runtime()["torch"] and is_installed("depth-anything-v2-small"):
+        if available() and is_installed("depth-anything-v2-small"):
             shutil.rmtree(p.path("cache", "depth"), ignore_errors=True)
             c3 = JobContext(ctx._emit, ctx.cancel_event)
             d = depth(p, {}, c3)
             apply_result(p, d)
-            add("Depth estimation", 240 / c3.timings["Estimating depth"], "frames/s", peak_vram_mb=d["depth"]["meta"]["peak_vram_mb"])
+            add("Depth estimation", 240 / c3.timings["Estimating depth"], "frames/s", device=d["depth"]["meta"]["device"])
         import cv2
 
         from studio.compositing.matte import MaskFiles, mask_size
