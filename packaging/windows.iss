@@ -4,32 +4,32 @@
   #error Pass the version with /DVersion=
 #endif
 #ifdef Light
-  #define Name "VFX Studio Light"
-  #define File "VFX-Studio-Light-Windows-Setup"
-  #define Id "{{A2C1F6D4-8E57-4F0B-9B1E-5C7D2E90B6A3}"
+  #define AppTitle "VFX Studio Light"
+  #define SetupFile "VFX-Studio-Light-Windows-Setup"
+  #define SetupId "{{A2C1F6D4-8E57-4F0B-9B1E-5C7D2E90B6A3}"
 #else
-  #define Name "VFX Studio"
-  #define File "VFX-Studio-Windows-Setup"
-  #define Id "{{6E0B7C52-3C0D-4B57-9A56-1D9B0B6C2F41}"
+  #define AppTitle "VFX Studio"
+  #define SetupFile "VFX-Studio-Windows-Setup"
+  #define SetupId "{{6E0B7C52-3C0D-4B57-9A56-1D9B0B6C2F41}"
 #endif
 
 [Setup]
-AppId={#Id}
-AppName={#Name}
+AppId={#SetupId}
+AppName={#AppTitle}
 AppVersion={#Version}
-AppVerName={#Name} {#Version}
+AppVerName={#AppTitle} {#Version}
 AppPublisher=VFX Studio contributors
 AppPublisherURL=https://github.com/Chakradebest/ai-vfx-studio
 AppSupportURL=https://github.com/Chakradebest/ai-vfx-studio/issues
 PrivilegesRequired=lowest
-DefaultDirName={autopf}\{#Name}
+DefaultDirName={autopf}\{#AppTitle}
 DisableProgramGroupPage=yes
 DisableDirPage=no
-UninstallDisplayIcon={app}\{#Name}.exe
+UninstallDisplayIcon={app}\{#AppTitle}.exe
 SetupIconFile=..\assets\icon.ico
 LicenseFile=..\LICENSE
 OutputDir=..\out
-OutputBaseFilename={#File}
+OutputBaseFilename={#SetupFile}
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0
@@ -46,11 +46,11 @@ Name: desktopicon; Description: "Create a desktop shortcut"; Flags: unchecked
 Type: filesandordirs; Name: "{app}\_internal"
 
 [Files]
-Source: "..\dist\{#Name}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\dist\{#AppTitle}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
-Name: "{autoprograms}\{#Name}"; Filename: "{app}\{#Name}.exe"
-Name: "{autodesktop}\{#Name}"; Filename: "{app}\{#Name}.exe"; Tasks: desktopicon
+Name: "{autoprograms}\{#AppTitle}"; Filename: "{app}\{#AppTitle}.exe"
+Name: "{autodesktop}\{#AppTitle}"; Filename: "{app}\{#AppTitle}.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#Name}.exe"; Description: "Open {#Name}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\{#AppTitle}.exe"; Description: "Open {#AppTitle}"; Flags: nowait postinstall skipifsilent

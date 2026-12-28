@@ -4,39 +4,71 @@
   "What it does"
  ],
  [
-  3.2,
+  4.5,
+  "The window"
+ ],
+ [
+  11.7,
   "Start a project"
  ],
  [
-  9.83,
+  28.8,
   "Track the camera"
  ],
  [
-  28.53,
-  "Check the 3D scene"
+  49.1,
+  "When tracking is not good"
  ],
  [
-  36.63,
+  62.6,
+  "Build the 3D scene"
+ ],
+ [
+  84.47,
+  "The map"
+ ],
+ [
+  97.77,
   "Mask what is in front"
  ],
  [
-  62.03,
+  114.47,
+  "Correct a mask"
+ ],
+ [
+  124.97,
+  "Depth, when you need it"
+ ],
+ [
+  132.73,
   "Export"
  ],
  [
-  69.23,
+  141.53,
   "Install the Blender add-on"
  ],
  [
-  74.03,
+  146.93,
+  "Themes and settings"
+ ],
+ [
+  157.43,
   "Import in Blender"
  ],
  [
-  84.43,
+  168.43,
   "Place your 3D object"
  ],
  [
-  100.43,
+  184.63,
+  "The scene in Blender"
+ ],
+ [
+  198.43,
   "The result"
+ ],
+ [
+  210.5,
+  "Tips for filming"
  ]
 ]
