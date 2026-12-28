@@ -16,6 +16,7 @@ import traceback
 from logging.handlers import RotatingFileHandler
 from queue import Queue
 
+from studio.ai.models import drop_old_files
 from studio.core.errors import Cancelled, StudioError
 from studio.storage.files import app_home
 
@@ -35,6 +36,11 @@ def main() -> int:
     h = RotatingFileHandler(app_home() / "worker.log", maxBytes=1_000_000, backupCount=2, encoding="utf-8")
     h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
     log.addHandler(h)
+    try:
+        if freed := drop_old_files():
+            log.info("removed AI files of older versions: %.0f MB", freed / 1e6)
+    except OSError as e:
+        log.warning("files of older versions could not be removed: %s", e)
 
     def send(obj: dict) -> None:
         with lock:

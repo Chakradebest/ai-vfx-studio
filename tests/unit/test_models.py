@@ -81,3 +81,19 @@ def test_a_graphics_card_that_is_wrong_or_slow_is_not_used(tmp_path, monkeypatch
         n = len(opened)
         assert (runtime.trusted("m", f, None, {}).gpu is not None) == used
         assert len(opened) == n + 1, "the verdict is remembered"
+
+
+def test_only_files_of_older_versions_are_removed(tmp_path, monkeypatch):
+    monkeypatch.setenv("VFX_STUDIO_HOME", str(tmp_path))
+    monkeypatch.setenv("VFX_STUDIO_MODELS", str(tmp_path / "models"))
+    old, both, new = (tmp_path / "models" / n for n in ("depth-anything-v2-small", "sam2.1-small", "sam2.1-base-plus"))
+    for d, names in ((old, ["model.safetensors", "config.json", "verified.json"]), (both, ["model.safetensors", "encode.onnx"]), (new, ["encode.onnx", "verified.json"]),
+                     (tmp_path / "gpu-runtime" / "torch", ["x.dll"])):
+        d.mkdir(parents=True)
+        for n in names:
+            (d / n).write_bytes(b"12345")
+    (tmp_path / "recent.json").write_text("[]")
+    assert models.drop_old_files() == 15
+    left = sorted(p.relative_to(tmp_path).as_posix() for p in tmp_path.rglob("*") if p.is_file())
+    assert left == ["models/sam2.1-base-plus/encode.onnx", "models/sam2.1-base-plus/verified.json", "models/sam2.1-small/encode.onnx", "recent.json"]
+    assert models.drop_old_files() == 0
