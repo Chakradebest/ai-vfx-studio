@@ -1,8 +1,12 @@
 """Render the clip that the tutorial tracks: a walk through a courtyard with floor tiles, so any slip would be easy to see.
 
+One crate stands still, then slides and turns, then stands still again. Where it really is on every frame is written to truth.json,
+together with the direction of the sun, so that the tests can measure how well the studio finds both.
+
     blender -b --factory-startup --python scripts/make_demo_clip.py -- <folder for pictures> [test frame]
 """
 
+import json
 import math
 import os
 import random
@@ -152,6 +156,11 @@ box("Bench seat", (5.4, 3.6, 0.42), (1.7, 0.42, 0.07), oak, -0.5)
 for k in (-0.65, 0.65):
     box("Bench leg", (5.4 + k * math.cos(0.5), 3.6 - k * math.sin(0.5), 0), (0.1, 0.36, 0.42), metal, -0.5)
 
+mover = box("Moving crate", (0, 0, -0.3), (0.95, 0.65, 0.6), oak, 0, 0.015)  # its middle is its origin
+for k in (-0.3, 0.3):
+    strap = box("Strap", (k, 0, -0.306), (0.06, 0.665, 0.612), blue, 0, 0.004)
+    strap.parent = mover
+
 sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
 sun.data.energy, sun.data.angle, sun.data.color, sun.rotation_euler = 4.2, 0.02, (1, 0.93, 0.82), (0.75, 0.12, 0.65)
 sc.collection.objects.link(sun)
@@ -170,6 +179,12 @@ for f in range(1, FRAMES + 1):  # a person walking sideways: steps, small turns 
     cam.location = (-2.1 + 4.4 * s, -2.6 + 0.5 * math.sin(2.2 * s), 1.62 + 0.022 * math.sin(2 * math.pi * 1.7 * t) + 0.01 * math.sin(5.1 * t))
     cam.rotation_euler = (math.radians(83.5) + 0.010 * math.sin(3.1 * t) + 0.004 * math.sin(9.7 * t), 0.007 * math.sin(2.3 * t + 1),
                           0.20 - 0.40 * s + 0.012 * math.sin(2.7 * t) + 0.004 * math.sin(8.3 * t))
+    g = min(1.0, max(0.0, (f - 36) / 84))
+    g = g * g * (3 - 2 * g)
+    mover.location = (-2.5 + 4.7 * g, 2.4 - 0.9 * math.sin(math.pi * g) - 0.3 * g, 0.306)
+    mover.rotation_euler = (0, 0, 0.35 - 1.5 * g)
+    mover.keyframe_insert("location", frame=f)
+    mover.keyframe_insert("rotation_euler", frame=f)
     cam.keyframe_insert("location", frame=f)
     cam.keyframe_insert("rotation_euler", frame=f)
 
@@ -193,6 +208,16 @@ for kind in ("OPTIX", "CUDA", "HIP", "METAL"):
     except TypeError:
         continue
 r.image_settings.file_format = "PNG"
+truth = {"frames": [], "box": [], "camera": [], "box_size": [0.95, 0.65, 0.6]}
+for f in range(1, FRAMES + 1):
+    sc.frame_set(f)
+    truth["frames"].append(f)
+    truth["box"].append([list(q) for q in mover.matrix_world])
+    truth["camera"].append([list(q) for q in cam.matrix_world])
+truth["to_sun"] = list(sun.matrix_world.to_3x3() @ Vector((0, 0, 1)))
+os.makedirs(args[0], exist_ok=True)
+with open(os.path.join(args[0], "truth.json"), "w") as out:
+    json.dump(truth, out)
 if len(args) > 1:
     for f in args[1:]:
         sc.frame_set(int(f))

@@ -230,7 +230,8 @@ def mask_predict(p: Project, q: dict, ctx: JobContext) -> dict:
     """Mask for clicks and an optional box. Written as a preview; the user approves it before it is used."""
     with ctx.stage("Selecting object"):
         eng = engine_for(q.get("engine", "auto"))
-        m = eng.predict(_frame_rgb(p, int(q["frame"])), q.get("points", []), q.get("box"))
+        rgb = _frame_rgb(p, int(q["frame"]))
+        m = eng.grab(rgb, q["box"]) if q.get("box") and not q.get("points") and hasattr(eng, "grab") else eng.predict(rgb, q.get("points", []), q.get("box"))
     if not m.any():
         raise StudioError("nothing_selected", "Nothing was selected there.", "Click nearer to the middle of the object, or draw a box around it.")
     f = p.path("cache", "preview", f"{q['layer']}.png")
@@ -332,6 +333,67 @@ def mask_object(p: Project, q: dict, ctx: JobContext) -> dict:
     return {"preview": {"layer": q["layer"], "frame": f, "path": str(d), "engine": eng.id}}
 
 
+# ------------------------------------------------------------------ moving things
+def _called(p: Project, layer_id: str, frame: int) -> str:
+    """What the recognition model takes a masked thing for, or a neutral name when it is not sure."""
+    from studio.ai.models import is_installed
+    from studio.scene import objects
+    m = MaskFiles(p, layer_id).read(frame)
+    if m is None or not (m > 127).any() or not is_installed("upernet-convnext-tiny"):
+        return "Moving thing"
+    y, x = np.nonzero(m > 127)
+    h, w = m.shape
+    side = 2.2 * max(np.ptp(x) + 1, np.ptp(y) + 1, h / 8)
+    cx, cy = (x.min() + x.max()) / 2, (y.min() + y.max()) / 2
+    x0, x1, y0, y1 = (int(v) for v in (max(0, cx - side / 2), min(w, cx + side / 2), max(0, cy - side / 2), min(h, cy + side / 2)))
+    share = objects.Labeller(1, 1).shares(_frame_rgb(p, frame)[y0:y1, x0:x1])
+    on = cv2.resize(m[y0:y1, x0:x1], (share.shape[2], share.shape[1]), interpolation=cv2.INTER_AREA) > 127
+    mean = share[:, on].mean(1)
+    mean[[objects.GROUPS.index(g) for g in objects.SPREAD | {"sky", "wall", "building"}]] = 0
+    k = int(mean.argmax())
+    return objects.GROUPS[k].capitalize() if mean[k] > 0.35 else "Moving thing"
+
+
+def track_move(p: Project, q: dict, ctx: JobContext) -> dict:
+    """Find how a thing in the footage moves through the scene: a mask layer, or whatever is in a box or under clicks on one frame."""
+    from studio.motion import move
+    from studio.segmentation.propagate import propagate
+    info, pts = load_media(p)
+    s, a = _scene(p)
+    if q.get("layer"):
+        layer = p.layer(q["layer"])
+    else:
+        f = int(q["frame"])
+        layer = p.new_layer("Moving thing")
+        with ctx.stage("Selecting object"):
+            eng, rgb = engine_for(q.get("engine", "auto")), _frame_rgb(p, f)
+            m = eng.grab(rgb, q["box"]) if q.get("box") and hasattr(eng, "grab") else eng.predict(rgb, q.get("points", []), q.get("box"))
+            if not m.any():
+                raise StudioError("nothing_selected", "Nothing was selected there.", "Draw the box a little larger around the object.")
+        MaskFiles(p, layer.id).write(f, m, key=True)
+    files = MaskFiles(p, layer.id)
+    lo, hi = p.frame_range
+    have = [f for f in files.frames() if lo <= f <= hi]
+    if len(have) < hi - lo + 1 and not (q.get("layer") and len(have) > 10):
+        propagate(p, layer.id, info, pts, lo, hi, q.get("engine", "auto"), None, ctx, until_gone=20)
+        layer = p.layer(layer.id)
+    name = q.get("name") or (layer.name if q.get("layer") else _called(p, layer.id, files.keys()[0]))
+    if not q.get("layer"):
+        used = {x.name for x in p.layers()}
+        n, base = 2, name
+        while name in used:
+            name, n = f"{base} {n}", n + 1
+        layer.name = name
+        p.put_layer(layer)
+    d = move.track(p, info, pts, s, a, layer, name, q.get("stands", "auto"), ctx, p.data["depth"]["model"])
+    out = {"move": d}
+    if q.get("export"):  # asked for from Blender: only this part of the export is written anew
+        from studio.export.exporter import export_moves
+        with ctx.stage("Sending it to Blender"):
+            export_moves(p, Path(q["export"]), ctx)
+    return out
+
+
 # ------------------------------------------------------------------ output
 def export(p: Project, q: dict, ctx: JobContext) -> dict:
     from studio.export.exporter import export_scene
@@ -386,7 +448,7 @@ def auto(p: Project, q: dict, ctx: JobContext) -> dict:
 
 
 JOBS = {f.__name__: f for f in (import_media, make_proxy, track, solve, track_point, mask_predict, mask_suggest, mask_propagate,
-                                depth, align_depth, build_scene, mask_object, export, download_model, install_addon, benchmark, auto)}
+                                depth, align_depth, build_scene, mask_object, track_move, export, download_model, install_addon, benchmark, auto)}
 
 
 def apply_result(p: Project, r: dict, save: bool = True) -> None:
@@ -416,6 +478,9 @@ def apply_result(p: Project, r: dict, save: bool = True) -> None:
         p.put_layer(x)
     if "depth" in r:
         d["depth"].update(active=r["depth"]["active"], model=r["depth"]["model"])
+    if "move" in r:
+        from studio.motion.move import adopt_layers
+        adopt_layers(p)
     if isinstance(r.get("model"), dict):
         old = r["model"].get("replaces")
         d["model"] = {"active": r["model"]["active"]}

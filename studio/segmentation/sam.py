@@ -96,6 +96,32 @@ class SamEngine:
         j = 0 if single else 1 + int(r["scores"][0, 1:].argmax())
         return to_mask(r["masks"][0, j], rgb.shape[:2], cv2.resize(rgb, (SIDE, SIDE), interpolation=cv2.INTER_AREA))
 
+    def grab(self, rgb: np.ndarray, box: list) -> np.ndarray:
+        """The object inside a roughly drawn box. A box alone makes the model return whatever fills it best, often the ground around."""
+        lo, size = np.array(box[:2]), np.array(box[2:]) - np.array(box[:2])
+        at = np.stack(np.meshgrid(np.linspace(0.2, 0.8, 7), np.linspace(0.2, 0.8, 4)), -1).reshape(-1, 2)
+        part = np.stack([(lo + at * size) * SIDE, np.zeros_like(at)], 1).astype(np.float32)
+        r = self._graph("prompt")(**self._embed(rgb), points=part, labels=np.tile(np.int32([1, -1]), (28, 1)))
+        m, s = r["masks"][:, 1:].reshape(-1, 256, 256), r["scores"][:, 1:].ravel()
+        inside = np.zeros((256, 256), bool)
+        x0, y0, x1, y1 = (np.array(box) * 256).round().astype(int)
+        inside[max(0, y0 - 1):y1 + 1, max(0, x0 - 1):x1 + 1] = True
+        on = m > 0
+        area = on.sum((1, 2))
+        within = (on & inside).sum((1, 2)) / np.maximum(area, 1)
+        score = s * (within > 0.93) * np.sqrt(area / max(1, inside.sum()))
+        k = int(score.argmax())
+        if score[k] <= 0:
+            return self.predict(rgb, [[*(lo + size / 2), 1]], box)
+        ys, xs = np.nonzero(on[k])
+        tight = [xs.min() / 256, ys.min() / 256, (xs.max() + 1) / 256, (ys.max() + 1) / 256]
+        q = at[k // (len(s) // 28)]
+        out = self.predict(rgb, [[*(lo + q * size), 1]], tight)
+        found = cv2.resize(out, (256, 256), interpolation=cv2.INTER_AREA) > 127
+        if (found & on[k]).sum() > 0.7 * (found | on[k]).sum():
+            return out
+        return to_mask(m[k], rgb.shape[:2], cv2.resize(rgb, (SIDE, SIDE), interpolation=cv2.INTER_AREA))
+
     def everything(self, rgb: np.ndarray, grid: tuple[int, int] = (14, 14), least: float = 0.003, most: float = 0.75, alike: float = 0.65) -> list[dict]:
         """Confident, stable and distinct regions around a grid of points, as {"score", "mask"} with 256 x 256 logits."""
         e = self._embed(rgb)

@@ -114,8 +114,11 @@ class _Sam:
 
 
 def propagate(project: Project, layers: str | list[str], info: dict, pts, first: int, last: int, engine: str = "auto",
-              step: int | None = None, ctx: JobContext | None = None) -> dict:
-    """Propagate in both directions from the approved frames of one or more layers. A cancelled run continues where it stopped."""
+              step: int | None = None, ctx: JobContext | None = None, until_gone: int = 0) -> dict:
+    """Propagate in both directions from the approved frames of one or more layers. A cancelled run continues where it stopped.
+
+    until_gone ends each direction once nothing was found on so many frames in a row, for things that leave the picture.
+    """
     ctx = ctx or JobContext()
     ids = [layers] if isinstance(layers, str) else list(layers)
     files = {k: MaskFiles(project, k) for k in ids}
@@ -137,7 +140,7 @@ def propagate(project: Project, layers: str | list[str], info: dict, pts, first:
     for k in ids:
         fk, state = files[k], files[k].dir / "propagation.json"
         sig[k] = {"keys": [(f, fk.key_path(f).stat().st_mtime_ns) for f in keys[k]], "engine": eng.id, "step": step, "range": [first, last],
-                  "source": info["fingerprint"]["value"], "version": 2}
+                  "source": info["fingerprint"]["value"], "version": 2, **({"until_gone": until_gone} if until_gone else {})}
         done[k] = set()
         try:
             prev = json.loads(state.read_text())
@@ -190,6 +193,7 @@ def propagate(project: Project, layers: str | list[str], info: dict, pts, first:
         run.turn()
         warm: dict[str, deque] = {k: deque(maxlen=7) for k in ids}
         live: set[str] = set()
+        empty = 0
         for f, rgb in frames:
             if ctx.cancelled:
                 save(False)
@@ -214,12 +218,17 @@ def propagate(project: Project, layers: str | list[str], info: dict, pts, first:
                     warm[k].clear()
                     todo.append(k)
             if todo:
+                seen = False
                 for k, m in run.step(todo, f, rgb, reverse).items():
+                    seen |= bool((m > 0).any())
                     waiting.append((k, f, pool.submit(finish_one, k, f, m, rgb)))
+                empty = 0 if seen else empty + 1
                 settle(24)
             if count % 100 == 0:
                 save(False)
             ctx.progress(min(1.0, count / total), f"Frame {f}", frame=f)
+            if until_gone and empty >= until_gone:
+                break
 
     try:
         with ctx.stage("Propagating mask"):
