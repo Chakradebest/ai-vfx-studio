@@ -309,9 +309,26 @@ def build_scene(p: Project, q: dict, ctx: JobContext) -> dict:
     info, pts = load_media(p)
     s, a = _scene(p)
     rel = f"cache/model/{uuid.uuid4().hex[:10]}"
-    r = build(info, pts, s, a, p.path(rel), q.get("preset", edition.QUALITY), ctx, p.data["depth"]["model"], q.get("views"))
+    from studio.motion.move import moves
+    r = build(info, pts, s, a, p.path(rel), q.get("preset", edition.QUALITY), ctx, p.data["depth"]["model"], q.get("views"),
+              movers=[MaskFiles(p, d["layer"]["id"]).read for d in moves(p)], flight=_flight(p, info), fixes=p.data.get("corrections"))
     old = (p.data.get("model") or {}).get("active")
     return {"model": {"active": rel, "replaces": old, "facts": r}}
+
+
+def _flight(p: Project, info: dict) -> dict | None:
+    f = p.path("media", "flight.npz")
+    if not f.exists():
+        return None
+    with np.load(f) as z:
+        out = {k: z[k] for k in z.files}
+    if "sun" not in out:  # imported before 0.3
+        from studio.calibration.autodetect import _srt, parse_record, suns
+        s = suns(info, parse_record(_srt(info)) or {})
+        if s is not None:
+            out["sun"] = s
+            np.savez(f, **out)
+    return out
 
 
 def mask_object(p: Project, q: dict, ctx: JobContext) -> dict:

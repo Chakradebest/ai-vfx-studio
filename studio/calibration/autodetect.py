@@ -8,6 +8,7 @@ lens; a measured lens always wins. Positions are stored in meters from the first
 from __future__ import annotations
 
 import re
+from datetime import UTC, datetime, timedelta
 
 import numpy as np
 
@@ -57,7 +58,56 @@ def parse_record(text: str) -> dict | None:
     r = 6371008.8
     track = np.stack([np.radians(lo - lo[0]) * r * np.cos(np.radians(la[0])), np.radians(la - la[0]) * r, np.array(up)], 1)
     keep = np.r_[True, np.diff(t) > 1e-3]
-    return {**facts, "time": np.array(t)[keep], "track": track[keep]}
+    return {**facts, "time": np.array(t)[keep], "track": track[keep], "place": (lat[0], lon[0])}
+
+
+def sun_at(latitude: float, longitude: float, when: datetime) -> np.ndarray:
+    """Direction to the sun as east, north, up. Good to a fraction of a degree."""
+    n = (when - datetime(2000, 1, 1, 12, tzinfo=UTC)).total_seconds() / 86400
+    mean, g = np.radians((280.460 + 0.9856474 * n) % 360), np.radians((357.528 + 0.9856003 * n) % 360)
+    lam, tilt = mean + np.radians(1.915) * np.sin(g) + np.radians(0.020) * np.sin(2 * g), np.radians(23.439 - 4e-7 * n)
+    ra, dec = np.arctan2(np.cos(tilt) * np.sin(lam), np.cos(lam)), np.arcsin(np.sin(tilt) * np.sin(lam))
+    hour = np.radians((18.697374558 + 24.06570982441908 * n) % 24 * 15 + longitude) - ra
+    f = np.radians(latitude)
+    up = np.arcsin(np.sin(f) * np.sin(dec) + np.cos(f) * np.cos(dec) * np.cos(hour))
+    side = np.arctan2(-np.sin(hour) * np.cos(dec), np.cos(f) * np.sin(dec) - np.sin(f) * np.cos(dec) * np.cos(hour))
+    return np.array([np.sin(side) * np.cos(up), np.cos(side) * np.cos(up), np.sin(up)])
+
+
+def suns(info: dict, rec: dict) -> np.ndarray | None:
+    """Where the sun stood when a drone filmed: first by the clock of the file, then for clocks that were set to a local time.
+
+    Only these directions are kept, never the place.
+    """
+    if "place" not in rec or info["kind"] != "video":
+        return None
+    r = run([tool("ffprobe"), "-v", "error", "-show_entries", "format_tags=creation_time", "-of", "default=nw=1:nk=1", info["path"]], timeout=60)
+    try:
+        when = datetime.fromisoformat(r.stdout.decode(errors="replace").strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if when.year < 2008:  # the clock was never set
+        return None
+    when = when if when.tzinfo else when.replace(tzinfo=UTC)
+    zone = -round(rec["place"][1] / 15)
+    return np.array([sun_at(*rec["place"], when + timedelta(hours=h)) for h in (0, zone, zone - 1, zone + 1)])
+
+
+def to_scene(centers: np.ndarray, times: np.ndarray, record: dict) -> np.ndarray | None:
+    """Rotation from east, north, up to the scene, from the path of the camera in both."""
+    fit = real_scale(centers, times, record)
+    if fit is None:
+        return None
+    t = record["time"] + fit["lag"]
+    on = (t >= times[0]) & (t <= times[-1])
+    c = np.stack([np.interp(t[on], times, centers[:, k]) for k in range(3)], 1)
+    a, b = c[:, :2] - c[:, :2].mean(0), record["track"][on][:, :2] - record["track"][on][:, :2].mean(0)
+    # Both know what is up, so only the turn on the map is left.
+    turn = np.arctan2((b[:, 0] * a[:, 1] - b[:, 1] * a[:, 0]).sum(), (a * b).sum())
+    if min(np.linalg.norm(np.ptp(b, axis=0)), 1e9) < 8:
+        return None
+    k, s = np.cos(turn), np.sin(turn)
+    return np.array([[k, -s, 0], [s, k, 0], [0, 0, 1.0]])
 
 
 def lens(info: dict, pts, looks: int = 6) -> dict | None:
@@ -99,6 +149,8 @@ def detect(info: dict, pts) -> tuple[dict, dict | None]:
             out["lens"] = seen
     track = {"time": rec["time"], "track": rec["track"]} if "time" in rec else None
     if track:
+        if (s := suns(info, rec)) is not None:
+            track["sun"] = s
         out["flight"] = {"seconds": float(np.ptp(track["time"])), "height_m": float(np.median(track["track"][:, 2])),
                          "path_m": float(np.linalg.norm(np.diff(track["track"], axis=0), axis=1).sum())}
     return out, track
@@ -128,7 +180,7 @@ def real_scale(centers: np.ndarray, times: np.ndarray, record: dict) -> dict | N
                 break
         err = float(np.median(e))
         if best is None or err < best[0]:
-            best = err, float(s), float(np.linalg.norm(np.std(track[on], axis=0))), int(on.sum())
+            best = err, float(s), float(np.linalg.norm(np.std(track[on], axis=0))), int(on.sum()), float(lag)
     if best is None or best[0] > 0.12 * best[2]:
         return None
-    return {"scale": best[1], "error_m": best[0], "uncertainty": max(0.01, 2 * best[0] / best[2] / np.sqrt(max(1, best[3] / 6)))}
+    return {"scale": best[1], "error_m": best[0], "lag": best[4], "uncertainty": max(0.01, 2 * best[0] / best[2] / np.sqrt(max(1, best[3] / 6)))}

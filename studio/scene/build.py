@@ -44,7 +44,9 @@ def color_of(kind: str) -> str:
 
 
 def build(info: dict, pts, solve: Solve, alignment: np.ndarray, folder: Path, preset: str = "balanced", ctx: JobContext | None = None,
-          depth_model: str = "depth-anything-v2-small", most_views: int | None = None) -> dict:
+          depth_model: str = "depth-anything-v2-small", most_views: int | None = None, movers: list | None = None, flight: dict | None = None,
+          fixes: list | None = None) -> dict:
+    """movers are functions from a frame to the mask of something that moves, which is no part of the scene. fixes are the user's corrections."""
     ctx = ctx or JobContext()
     if solve.meta["kind"] not in ("free", "zoom"):
         raise StudioError("no_movement", "A scene can only be built when the camera moved through it.", "This shot was solved as a tripod shot, which has no real distances.")
@@ -126,6 +128,14 @@ def build(info: dict, pts, solve: Solve, alignment: np.ndarray, folder: Path, pr
                 ctx.log(f"{moving} moving things were left out")
         else:
             ctx.warn("no_names", "Objects were not recognized, because the model for it is not installed.", "Download it in System and build the scene again.")
+        for v in views:  # what the user or the tracking knows to move
+            for mask_of in movers or []:
+                m = mask_of(v.frame)
+                if m is None or not (m > 127).any():
+                    continue
+                m = cv2.remap(m, *solve.k.undistort_map(m.shape[1], m.shape[0]), cv2.INTER_LINEAR) if distorted else m
+                m = cv2.dilate(cv2.resize(m, (W, H), interpolation=cv2.INTER_AREA), cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (13, 13))) > 100
+                v.passing = m if v.passing is None else v.passing | m
         # --- surface ---------------------------------------------------------
         with ctx.stage("Building the surface"):
             middle = float(np.median(np.concatenate([v.depth[v.measured][::50] for v in views if v.measured.any()] or [np.ones(1)])))
@@ -169,6 +179,8 @@ def build(info: dict, pts, solve: Solve, alignment: np.ndarray, folder: Path, pr
         meta = {"preset": preset, "voxel": voxel, "views": [v.frame for v in views], "measured": float(np.mean([v.measured.mean() for v in views])),
                 "vertices": len(vert), "faces": len(faces), "solve": solve.meta["id"], "alignment": np.asarray(alignment).tolist(),
                 "bounds": [np.percentile(vert, 0.5, axis=0).tolist(), np.percentile(vert, 99.5, axis=0).tolist()], "objects": entries}
+        with ctx.stage("Finding the light"):
+            write_json(tmp / "light.json", _light({"vertices": vert, "faces": faces, "owner": owner, "rgb": rgb}, meta, views, solve, alignment, info, pts, flight, tmp, ctx))
         write_json(tmp / "objects.json", meta)
         shutil.rmtree(folder, ignore_errors=True)
         folder.parent.mkdir(parents=True, exist_ok=True)
@@ -176,6 +188,23 @@ def build(info: dict, pts, solve: Solve, alignment: np.ndarray, folder: Path, pr
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     return {k: v for k, v in meta.items() if k not in ("objects", "alignment", "views")} | {"count": len(entries)}
+
+
+def _light(a: dict, meta: dict, views: list[View], solve: Solve, alignment, info: dict, pts, flight: dict | None, folder: Path, ctx: JobContext) -> dict:
+    """Direction and strength of the light, and a picture of the surroundings for reflections (surroundings.exr)."""
+    from studio.media.images import write_exr
+    from studio.scene import light
+    some = views[:: max(1, len(views) // 12)]
+    cams = [(v.r, v.t, lambda c, v=v: np.stack([c[:, 0], c[:, 1]], 1) / np.where(np.abs(c[:, 2:]) < 1e-9, 1e-9, c[:, 2:]) * [v.k[0, 0], v.k[1, 1]] + [v.k[0, 2], v.k[1, 2]], H) for v in some]
+    known = None
+    if flight is not None and "sun" in flight:
+        from studio.calibration.autodetect import to_scene
+        turn = to_scene(stereo.scene_cameras(solve, alignment)[2], pts[solve.frames] - pts[0], flight)
+        known = flight["sun"] @ turn.T if turn is not None else None
+    out = light.estimate(a, meta, ctx, light.cut_off(a["vertices"], meta["voxel"], cams), known)
+    sky = light.surroundings([(cv2.resize(v.rgb, (W // 2, H // 2), interpolation=cv2.INTER_AREA), np.diag([0.5, 0.5, 1]) @ v.k, v.r) for v in some])
+    write_exr(folder / "surroundings.exr", dict(zip("RGB", np.moveaxis(sky, -1, 0))), half=True)
+    return out
 
 
 def _usual_color(p: np.ndarray, views: list[View]) -> np.ndarray:

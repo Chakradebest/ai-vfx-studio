@@ -269,7 +269,7 @@ def export_scene(project: Project, target: Path, ctx: JobContext | None = None) 
             "scene": {"metric": bool(project.data["scene"]["metric"]), "scale_note": project.data["scene"].get("scale_note", ""),
                       "floor": bool(project.data["scene"].get("floor", "detected floor" in project.data["scene"].get("scale_note", ""))),
                       "solver_to_scene": align.tolist(), "kind": solve.meta["kind"], "typical_distance": _typical(solve, scale)},
-            "points": None, "plate": None, "masks": [], "depth": None, "occluders": [], "model": None,
+            "points": None, "plate": None, "masks": [], "depth": None, "occluders": [], "model": None, "moves": [],
             "solve": {"id": solve.meta["id"], "metrics": solve.meta["metrics"], "warnings": solve.meta["warnings"],
                       "status_codes": {str(a): b for a, b in STATUS_NAMES.items()}},
             "models": [], "settings": {"tracking": project.data["tracking"], "camera": project.data["camera"]},
@@ -309,7 +309,9 @@ def export_scene(project: Project, target: Path, ctx: JobContext | None = None) 
             _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undist, ctx)
         if "model" in inc and project.data.get("model", {}).get("active"):
             _export_model(project, tmp, man, align, ctx)
+        _write_moves(project, solve, tmp, man, first, last, exp, align)
         write_json(tmp / exchange.MANIFEST_NAME, man)
+        write_json(tmp / exchange.LINK_NAME, {"project": str(project.root)})
         bad = exchange.validate(man, str(tmp))
         if bad:
             raise StudioError("export_invalid", "The export did not pass its own validation.", "Please report this.", {"problems": bad})
@@ -341,68 +343,42 @@ def _write_reference(path: Path, solve: Solve, info: dict, pin: Intrinsics, alig
     np.savez(path, frame=np.concatenate(ff), xyz=np.concatenate(xx), uv=np.concatenate(uu))
 
 
-def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, align, scale, undist, ctx) -> None:
-    w = info["width"]
-    mw, mh = mask_size(info)
-    layers = [x for x in project.layers() if x.occluder and MaskFiles(project, x.id).frames()]
-    scene = _model_surface(project, align) if layers else None
-    for order, x in enumerate(layers):
+def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, align, scale, undist, ctx, only: set | None = None) -> None:
+    from studio.motion.move import load, moves
+    layers = [x for x in project.layers() if x.occluder and MaskFiles(project, x.id).frames() and (only is None or x.id in only)]
+    moving = {d["layer"]["id"]: load(project, d, align) for d in moves(project, solve.meta["id"])}
+    scene = _model_surface(project, align) if any(x.id not in moving for x in layers) else None
+    order = {x.id: i for i, x in enumerate(project.layers())}
+    for x in layers:
         files = MaskFiles(project, x.id)
-        idx = layer_points(solve, files, x, info)
-        own = on_surface(solve, files, x, info, scene[0]) if scene else np.zeros(0, bool)
+        path = moving.get(x.id)
+        idx = layer_points(solve, files, x, info) if path is None else np.zeros(0, int)
+        own = on_surface(solve, files, x, info, scene[0]) if scene and path is None else np.zeros(0, bool)
         if "masks" in inc:
-            with ctx.stage(f"Exporting mask “{x.name}”"):
-                d = tmp / "masks" / x.id
-                d.mkdir(parents=True)
-                maps = solve.k.undistort_map(mw, mh) if undist else None
-                done = [0]
-
-                def one(job, x=x, files=files, maps=maps, d=d, done=done):
-                    f, rgb = job
-                    m = files.read(f)
-                    if m is None:
-                        m = np.full((mh, mw), 255 if x.invert else 0, np.uint8)
-                    m = finish(m, x, rgb, m.shape[1] / w)
-                    if maps:
-                        m = cv2.remap(m, *maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
-                    if m.shape != (mh, mw):  # Blender enlarges it; a larger file would only play slower
-                        m = cv2.resize(m, (mw, mh), interpolation=cv2.INTER_LINEAR)
-                    write_png(d / f"{exp(f):06d}.png", m)
-                    done[0] += 1
-                    ctx.progress(done[0] / (last - first + 1), f"Frame {f}")
-
-                src = FrameStream(info, pts, first, last, size=(mw, mh), pix="rgb24") if x.refine_edges \
-                    else ((f, None) for f in range(first, last + 1))
-                with ThreadPoolExecutor(8) as ex:
-                    pend = []
-                    for job in src:
-                        ctx.check()
-                        pend.append(ex.submit(one, job))
-                        if len(pend) >= 24:
-                            pend.pop(0).result()
-                    for p in pend:
-                        p.result()
-                entry = {"id": x.id, "name": x.name, "pattern": f"masks/{x.id}/{{frame:06d}}.png", "order": order,
-                         "color": x.color, "depth_mode": "front", "model": x.engine}
-                dist = layer_distance(solve, idx, x)
-                if dist is None and x.depth_mode == "auto" and own.sum() >= 20:
-                    dist = layer_distance(solve, idx, x, scene[0][own])
-                if dist:
-                    v = dist["distance"][first - int(solve.frames[0]):last - int(solve.frames[0]) + 1] * scale
-                    np.save(tmp / f"data/distance_{x.id}.npy", v.astype(np.float32))
-                    entry.update(depth_mode="distance", distance_file=f"data/distance_{x.id}.npy",
-                                 distance_source=dist["source"], distance_points=dist["points"])
-                    if dist["source"] != "manual":
-                        p, gap = (scene[0][own], scene[2]) if own.sum() >= 200 else (solve.xyz[idx], 0.0)
-                        if len(p) >= 40:
-                            entry["distance_map"] = _export_distance(solve, info, p, gap, dist["distance"], tmp, x, first, last, exp, scale, ctx)
-                elif x.depth_mode == "auto":
-                    ctx.warn(f"no_distance_{x.id}", f"“{x.name}” has too few solved points to know its distance.",
-                             "It will cover every 3D object in Blender. Set its distance there or in Masking.")
-                man["masks"].append(entry)
-                if x.engine and x.engine not in [m["id"] for m in man["models"]]:
-                    man["models"].append({"id": x.engine, "use": "segmentation"})
-        if "occluders" in inc:
+            _export_masks(project, solve, info, pts, tmp, x, files, first, last, exp, undist, ctx)
+            entry = {"id": x.id, "name": x.name, "pattern": f"masks/{x.id}/{{frame:06d}}.png", "order": order[x.id],
+                     "color": x.color, "depth_mode": "front", "model": x.engine}
+            if path is not None and x.depth_mode == "auto":
+                entry.update(_moving_distance(solve, info, path, align, tmp, x, first, last, exp, scale, ctx))
+            dist = layer_distance(solve, idx, x) if path is None or x.depth_mode != "auto" else None
+            if dist is None and x.depth_mode == "auto" and own.sum() >= 20:
+                dist = layer_distance(solve, idx, x, scene[0][own])
+            if dist:
+                v = dist["distance"][first - int(solve.frames[0]):last - int(solve.frames[0]) + 1] * scale
+                np.save(tmp / f"data/distance_{x.id}.npy", v.astype(np.float32))
+                entry.update(depth_mode="distance", distance_file=f"data/distance_{x.id}.npy",
+                             distance_source=dist["source"], distance_points=dist["points"])
+                if dist["source"] != "manual":
+                    p, gap = (scene[0][own], scene[2]) if own.sum() >= 200 else (solve.xyz[idx], 0.0)
+                    if len(p) >= 40:
+                        entry["distance_map"] = _export_distance(solve, info, lambda f, p=p: p, gap, dist["distance"], tmp, x, first, last, exp, scale, ctx)
+            elif x.depth_mode == "auto" and path is None:
+                ctx.warn(f"no_distance_{x.id}", f"“{x.name}” has too few solved points to know its distance.",
+                         "It will cover every 3D object in Blender. Set its distance there or in Masking.")
+            man["masks"].append(entry)
+            if x.engine and x.engine not in [m["id"] for m in man["models"]]:
+                man["models"].append({"id": x.engine, "use": "segmentation"})
+        if "occluders" in inc and path is None:
             occ = None
             if own.sum() >= 200:  # its real shape
                 f = scene[1][own[scene[1]].all(1)]
@@ -417,17 +393,83 @@ def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, a
                 np.savez(tmp / f"occluders/{x.id}.npz", vertices=apply_similarity(align, occ["vertices"]))
                 man["occluders"].append({"id": x.id, "name": x.name, "file": f"occluders/{x.id}.npz", "points": occ["points"],
                                          "relative_residual": occ["residual"], "source_frame": occ["frame"]})
+    man["masks"].sort(key=lambda m: m["order"])
 
 
-def _export_distance(solve, info, points, spacing, usual, tmp, x, first, last, exp, scale, ctx) -> dict:
+def _export_masks(project, solve, info, pts, tmp, x, files, first, last, exp, undist, ctx) -> None:
+    w = info["width"]
+    mw, mh = mask_size(info)
+    with ctx.stage(f"Exporting mask “{x.name}”"):
+        d = tmp / "masks" / x.id
+        d.mkdir(parents=True)
+        maps = solve.k.undistort_map(mw, mh) if undist else None
+        done = [0]
+
+        def one(job):
+            f, rgb = job
+            m = files.read(f)
+            if m is None:
+                m = np.full((mh, mw), 255 if x.invert else 0, np.uint8)
+            m = finish(m, x, rgb, m.shape[1] / w)
+            if maps:
+                m = cv2.remap(m, *maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            if m.shape != (mh, mw):  # Blender enlarges it; a larger file would only play slower
+                m = cv2.resize(m, (mw, mh), interpolation=cv2.INTER_LINEAR)
+            write_png(d / f"{exp(f):06d}.png", m)
+            done[0] += 1
+            ctx.progress(done[0] / (last - first + 1), f"Frame {f}")
+
+        src = FrameStream(info, pts, first, last, size=(mw, mh), pix="rgb24") if x.refine_edges \
+            else ((f, None) for f in range(first, last + 1))
+        with ThreadPoolExecutor(8) as ex:
+            pend = []
+            for job in src:
+                ctx.check()
+                pend.append(ex.submit(one, job))
+                if len(pend) >= 24:
+                    pend.pop(0).result()
+            for p in pend:
+                p.result()
+
+
+def _moving_distance(solve, info, path: dict, align, tmp, x, first, last, exp, scale, ctx) -> dict:
+    """How far away something is that moves: its measured shape, at its place on every frame."""
+    back = np.linalg.inv(align)
+    v = np.concatenate([path["vertices"], path["body_vertices"]])
+    a, b, c = (path["vertices"][path["faces"][:, k]] for k in range(3))
+    area = np.linalg.norm(np.cross(b - a, c - a), axis=1) / 2
+    if len(v) < 400:  # a bare box has only corners
+        rng = np.random.default_rng(0)
+        k = rng.choice(len(area), 3000, p=area / area.sum())
+        r = np.sort(rng.random((3000, 2)), 1)
+        v = np.concatenate([v, a[k] * r[:, :1] + b[k] * (r[:, 1:] - r[:, :1]) + c[k] * (1 - r[:, 1:])])
+    gap = 1.5 * float(np.sqrt(area.sum() / len(v)))
+    n = len(path["frames"])
+
+    def at(f: int) -> np.ndarray:
+        i = int(np.clip(np.searchsorted(path["frames"], f), 0, n - 1))
+        m = path["matrix"][i]
+        return apply_similarity(back, v @ m[:3, :3].T + m[:3, 3])
+
+    usual = np.empty(len(solve.frames))
+    for j, f in enumerate(solve.frames):
+        i = int(np.clip(np.searchsorted(path["frames"], f), 0, n - 1))
+        p = apply_similarity(back, path["matrix"][i][None, :3, 3])[0]
+        usual[j] = max(1e-3, solve.r[j, 2] @ p + solve.t[j, 2])
+    np.save(tmp / f"data/distance_{x.id}.npy", (usual[first - int(solve.frames[0]):last - int(solve.frames[0]) + 1] * scale).astype(np.float32))
+    return {"depth_mode": "distance", "distance_file": f"data/distance_{x.id}.npy", "distance_source": "movement", "distance_points": len(v),
+            "distance_map": _export_distance(solve, info, at, gap / scale, usual, tmp, x, first, last, exp, scale, ctx)}
+
+
+def _export_distance(solve, info, points_at, spacing, usual, tmp, x, first, last, exp, scale, ctx) -> dict:
     """Pictures of how far away the masked object is at every pixel."""
     w, h = fit_size(info["width"], info["height"], 480)
     d = tmp / "masks" / x.id / "distance"
-    d.mkdir()
+    d.mkdir(parents=True)
     with ctx.stage(f"Measuring “{x.name}”"), ThreadPoolExecutor(8) as ex:
         def one(f):
             i = solve.index(f)
-            z = distance_map(points, solve.r[i], solve.t[i], solve.intrinsics(i).pinhole(), spacing, (w, h))
+            z = distance_map(points_at(f), solve.r[i], solve.t[i], solve.intrinsics(i).pinhole(), spacing, (w, h))
             if z is None:
                 z = np.full((h, w), usual[f - int(solve.frames[0])], np.float32)
             # A little farther, so that an object that touches the surface is not cut by the surface's own roughness.
@@ -496,6 +538,64 @@ def _model_surface(project, align) -> tuple[np.ndarray, np.ndarray, float] | Non
     return apply_similarity(np.linalg.inv(align), a["vertices"][used]), f.reshape(-1, 3), meta["voxel"] / decompose_similarity(align)[0]
 
 
+def _write_moves(project, solve, tmp, man, first, last, exp, align) -> None:
+    """Everything that moves by itself: where it is on every exported frame, and its shape."""
+    from studio.motion.move import load, moves
+    man["moves"] = []
+    for d in moves(project, solve.meta["id"]):
+        a = load(project, d, align)
+        on = (a["frames"] >= first) & (a["frames"] <= last)
+        if on.sum() < 2:
+            continue
+        out = tmp / "moves" / d["id"]
+        (out / "stills").mkdir(parents=True)
+        np.savez(out / "path.npz", frames=np.array([exp(int(f)) for f in a["frames"][on]]), matrix=a["matrix"][on])
+        np.savez(out / "shape.npz", **{k: a[k] for k in ("vertices", "faces", "still", "uv", "rgb", "body_vertices", "body_faces")}, views=a["views"])
+        for f in a["views"]:
+            shutil.copyfile(project.path("moves", d["id"], "stills", f"{int(f):06d}.jpg"), out / "stills" / f"{int(f):06d}.jpg")
+        man["moves"].append({"id": d["id"], "name": d["name"], "folder": f"moves/{d['id']}", "mask": d["layer"]["id"], "body": d["body"], "size": np.ptp(a["body_vertices"], axis=0).tolist(),
+                             "error_px": d["facts"]["error_px"], "on_ground": d["facts"]["mode"] == "ground", "size_unsure": d["facts"]["size_unsure"]})
+
+
+def export_moves(project: Project, target: Path, ctx: JobContext) -> dict:
+    """Bring an existing export up to date with the moving things of the project, without writing the footage again."""
+    man = read_json(Path(target) / exchange.MANIFEST_NAME)
+    if not man or man.get("schema") != exchange.SCHEMA or man["project"]["id"] != project.data["id"]:
+        raise StudioError("not_exported", "The export does not belong to this project.", "Export the project in the studio again.")
+    solve = Solve(project.solve_dir(project.data["active_solve"]))
+    align = np.array(project.data["alignment"]) if project.data["alignment"] else np.eye(4)
+    if man["solve"]["id"] != solve.meta["id"] or np.abs(np.array(man["scene"]["solver_to_scene"]) - align).max() > 1e-6:
+        raise StudioError("export_old", "The camera or the scene was changed since the last export.", "Export the project in the studio again.")
+    info = dict(project.media, path=str(project.media_path()))
+    with np.load(project.path("media", "index.npz")) as z:
+        pts = z["pts"]
+    first, last, start = man["source"]["first_frame"], man["source"]["last_frame"], man["timing"]["frame_start"]
+    exp = lambda f: f - first + start  # noqa: E731
+    target = Path(target)
+    tmp = target.with_name(f".{target.name}.partial")
+    shutil.rmtree(tmp, ignore_errors=True)
+    (tmp / "data").mkdir(parents=True)
+    from studio.motion.move import adopt_layers, moves
+    adopt_layers(project)
+    try:
+        ids = {d["layer"]["id"] for d in moves(project, solve.meta["id"])}
+        ready = {m["id"] for m in man["masks"] if m.get("distance_source") == "movement"}
+        new = {d["layer"]["id"] for d in moves(project, solve.meta["id"]) if d["layer"]["id"] not in ready or d["created"] > man["generator"]["exported"]}
+        man["masks"] = [m for m in man["masks"] if m["id"] not in new]
+        man["occluders"] = [m for m in man["occluders"] if m["id"] not in ids]
+        _export_layers(project, solve, info, pts, tmp, man, {"masks"}, first, last, exp, align, decompose_similarity(align)[0], man["distortion"]["removed_from_plate"], ctx, new)
+        _write_moves(project, solve, tmp, man, first, last, exp, align)
+        if man.get("model") and project.data.get("model", {}).get("active"):
+            _export_model(project, tmp, man, align, ctx)
+        man["generator"] = {**man["generator"], "version": __version__, "exported": time.time()}
+        write_json(tmp / exchange.MANIFEST_NAME, man)
+        write_json(tmp / exchange.LINK_NAME, {"project": str(project.root)})
+        _publish(tmp, target, whole=False)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+    return man
+
+
 def _export_model(project, tmp, man, align, ctx) -> None:
     from studio.scene.build import load
     folder = project.path(project.data["model"]["active"])
@@ -509,8 +609,13 @@ def _export_model(project, tmp, man, align, ctx) -> None:
             return
         meta["objects"] = [e for e in meta["objects"] if not e["hidden"]]
         on = np.isin(a["owner"], [e["index"] for e in meta["objects"]])
+        from studio.motion.move import inside, load as load_move, moves
+        things = [load_move(project, d, align) for d in moves(project, meta["solve"])]
+        if things:  # it stood somewhere while it was filmed; there it would now stand twice
+            on &= ~inside(a["vertices"], things, meta["voxel"])[a["faces"]].any(1)
         for k in ("faces", "owner", "still", "uv"):
             a[k] = a[k][on]
+        meta["objects"] = [e for e in meta["objects"] if (a["owner"] == e["index"]).any()]
         (tmp / "model").mkdir()
         np.savez(tmp / "model/model.npz", **a)
         write_json(tmp / "model/objects.json", {k: meta[k] for k in ("views", "voxel", "objects")})
@@ -518,13 +623,13 @@ def _export_model(project, tmp, man, align, ctx) -> None:
         man["model"] = {"file": "model/model.npz", "objects": "model/objects.json", "stills": "model/stills", "count": len(meta["objects"]), "faces": int(on.sum())}
 
 
-def _publish(tmp: Path, target: Path) -> None:
+def _publish(tmp: Path, target: Path, whole: bool = True) -> None:
     """Move the finished export into place. Files the user added to the folder are left alone."""
     target.mkdir(parents=True, exist_ok=True)
     (target / exchange.MANIFEST_NAME).unlink(missing_ok=True)
     new = {f.relative_to(tmp) for f in tmp.rglob("*") if f.is_file()}
     try:
-        for sub in ("masks", "depth", "plate"):  # frames from an earlier, longer export
+        for sub in ("masks", "depth", "plate") if whole else ():  # frames from an earlier, longer export
             for f in (target / sub).rglob("*"):
                 if f.is_file() and re.fullmatch(r"\d{6}\.(png|exr)", f.name) and f.relative_to(target) not in new:
                     f.unlink()

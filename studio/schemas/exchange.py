@@ -12,6 +12,7 @@ import re
 SCHEMA = "vfx-tracking-studio/scene"
 SCHEMA_VERSION = "1.1"
 MANIFEST_NAME = "scene.json"
+LINK_NAME = "studio.json"  # which project the export came from, for asking the studio on this computer to do more
 MAX_MANIFEST_BYTES = 16 * 1024 * 1024
 
 CONVENTIONS = {
@@ -195,6 +196,14 @@ def validate(d, root=None):
     if d.get("model"):
         for k in ("file", "objects", "stills"):
             file_ref(d["model"].get(k), "model.%s" % k)
+    for i, m in enumerate(d.get("moves") or []):
+        label = "moves[%d]" % i
+        need(m, label, "id", lambda v: text(v) and re.fullmatch(r"[A-Za-z0-9_-]{1,64}", v), "a short identifier")
+        need(m, label, "name", text, "a string")
+        for f in ("path.npz", "shape.npz", "stills"):
+            file_ref("%s/%s" % (m.get("folder"), f), label + ".folder")
+    if d.get("light"):
+        need(d["light"], "light", "to_sun", lambda v: isinstance(v, list) and len(v) == 3 and all(_num(x) for x in v), "a direction")
     return p
 
 
