@@ -29,9 +29,12 @@ from studio.tracking.solver import Solve
 
 DETAIL = {"preview": (32, 4.5), "balanced": (64, 3.0), "high": (96, 2.0)}  # views, voxel size in pixels at the middle distance
 STILL = 1920
-COLORS = {"building": "#C98B5E", "tree": "#4E8A55", "bush": "#6FA35C", "road": "#6E7178", "pavement": "#94979C", "grass": "#7FA64B", "ground": "#A08A68", "water": "#4C86B8",
-          "car": "#D8574B", "truck": "#D97F3D", "person": "#E3B34C", "floor": "#8A7F72", "wall": "#B9AE9E", "ceiling": "#C9C6C0", "fence": "#A0876B", "hill": "#7C8F6A",
-          "chair": "#5B8FD0", "sofa": "#6A78C9", "table": "#B07A45", "cabinet": "#96683C", "bed": "#A06CB0", "lamp": "#E6C85A", "screen": "#4AA6A6"}
+# Every kind has its own color, so that dots and maps can be read at a glance: ground is orange, buildings are blue, trees green, cars red.
+COLORS = {"road": "#FF8A1F", "floor": "#FF8A1F", "ground": "#E8A33D", "pavement": "#FFB454", "rug": "#D98C5F", "grass": "#B5CC3A", "hill": "#8FA83C",
+          "building": "#2F7DFF", "wall": "#4C94FF", "ceiling": "#9DB8E8", "stairs": "#7C8CFF", "fence": "#B98A5A", "glass": "#9BD8FF",
+          "tree": "#2FBF4A", "bush": "#1F9E6B", "pot": "#C96F3B", "car": "#FF3B3B", "truck": "#D4145A", "person": "#FFE14A", "bicycle": "#FF7AB8", "boat": "#F25C9A",
+          "animal": "#D9B500", "water": "#19C8D6", "chair": "#B05CFF", "sofa": "#8A4FE0", "table": "#D65CFF", "cabinet": "#A9743D", "bed": "#C48CFF", "box": "#C98B2B",
+          "lamp": "#FFF07A", "pole": "#C9CED6", "sign": "#FF5CD0", "screen": "#33E0C0", "bench": "#9C5B2E", "painting": "#E05CA8", "cushion": "#F0A0D0", "scene": "#B8BEC8"}
 
 
 def color_of(kind: str) -> str:
@@ -39,14 +42,13 @@ def color_of(kind: str) -> str:
         return COLORS[kind]
     import colorsys
     import hashlib
-    h = int(hashlib.sha1(kind.encode()).hexdigest()[:4], 16) / 65535
-    return "#%02X%02X%02X" % tuple(round(255 * c) for c in colorsys.hls_to_rgb(h, 0.55, 0.42))
+    h = int(hashlib.sha1(kind.encode()).hexdigest()[:6], 16)
+    return "#%02X%02X%02X" % tuple(round(255 * c) for c in colorsys.hls_to_rgb((h % 997) / 997, 0.5 + 0.16 * (h // 997 % 3) / 2, 0.75))
 
 
 def build(info: dict, pts, solve: Solve, alignment: np.ndarray, folder: Path, preset: str = "balanced", ctx: JobContext | None = None,
-          depth_model: str = "depth-anything-v2-small", most_views: int | None = None, movers: list | None = None, flight: dict | None = None,
-          fixes: list | None = None) -> dict:
-    """movers are functions from a frame to the mask of something that moves, which is no part of the scene. fixes are the user's corrections."""
+          depth_model: str = "depth-anything-v2-small", most_views: int | None = None, movers: list | None = None, flight: dict | None = None) -> dict:
+    """movers are functions from a frame to the mask of something that moves, which is no part of the scene."""
     ctx = ctx or JobContext()
     if solve.meta["kind"] not in ("free", "zoom"):
         raise StudioError("no_movement", "A scene can only be built when the camera moved through it.", "This shot was solved as a tripod shot, which has no real distances.")
@@ -346,6 +348,8 @@ def load(folder: Path, alignment: np.ndarray | None = None) -> tuple[dict, dict]
         raise StudioError("no_model", "There is no scene model yet.", "Press Build scene first.")
     with np.load(folder / "model.npz") as z:
         a = {k: z[k] for k in z.files}
+    for e in meta["objects"]:  # models from before 0.3 had other colors
+        e["color"] = color_of(e["kind"])
     if alignment is not None:
         m = np.asarray(alignment) @ np.linalg.inv(np.array(meta["alignment"]))
         if np.abs(m - np.eye(4)).max() > 1e-6:

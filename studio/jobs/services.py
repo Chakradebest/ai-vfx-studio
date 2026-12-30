@@ -169,6 +169,7 @@ def solve(p: Project, q: dict, ctx: JobContext) -> dict:
         color_points(sv, info, pts)
         m, note = auto_align(sv.r, sv.centers, sv.xyz, sv.conf, meta["kind"])
         m, metric = _measure(p, sv, pts, m, note)
+    _name_points(p, sv, ctx)
     meta["track_key"] = tr["key"]
     write_json(p.solve_dir(sid) / "solve.json", meta)
     entry = {k: meta[k] for k in ("id", "label", "created", "kind", "metrics", "focal_confidence", "focal_uncertainty",
@@ -178,6 +179,20 @@ def solve(p: Project, q: dict, ctx: JobContext) -> dict:
         ctx.warn("no_floor", "No floor was found in this shot, so the ground in Blender is only a guess.",
                  "In Scene, pick three points on the ground and press Set as ground. Or use Place on footage in Blender.")
     return {"tracks": tr, "solve": entry}
+
+
+def _name_points(p: Project, sv, ctx: JobContext) -> None:
+    """What every solved point lies on, for its color. The solve is just as good without it."""
+    from studio.ai.models import is_installed
+    from studio.ai.runtime import available
+    from studio.scene.correct import name_points
+    if sv.meta["kind"] not in ("free", "zoom") or not available() or not is_installed("upernet-convnext-tiny") or not len(sv.xyz):
+        return
+    with ctx.stage("Recognizing objects"):
+        try:
+            np.save(sv.folder / "kinds.npy", name_points(p.media, sv, lambda f: _frame_rgb(p, f), ctx, _labeller(), 5 if edition.LIGHT else 8))
+        except (StudioError, OSError, RuntimeError) as e:
+            ctx.warn("no_names", "The points could not be named, so they show the colors of the footage.", str(e))
 
 
 def _measure(p: Project, sv, pts, m: np.ndarray, note: dict) -> tuple[np.ndarray, bool]:
@@ -218,6 +233,16 @@ def engine_for(name: str):
     if name not in _engines:
         _engines[name] = make_engine(name)
     return _engines[name]
+
+
+def _labeller():
+    """The recognition model, kept for the next time. It shares the outline model, because freeing a second copy while the
+    first one still holds results on the graphics card can crash the driver."""
+    from studio.scene import objects
+    if "names" not in _engines:
+        sam = engine_for("auto")
+        _engines["names"] = objects.Labeller(3, 1, sam if hasattr(sam, "everything") else None)
+    return _engines["names"]
 
 
 def _frame_rgb(p: Project, frame: int) -> np.ndarray:
@@ -311,9 +336,75 @@ def build_scene(p: Project, q: dict, ctx: JobContext) -> dict:
     rel = f"cache/model/{uuid.uuid4().hex[:10]}"
     from studio.motion.move import moves
     r = build(info, pts, s, a, p.path(rel), q.get("preset", edition.QUALITY), ctx, p.data["depth"]["model"], q.get("views"),
-              movers=[MaskFiles(p, d["layer"]["id"]).read for d in moves(p)], flight=_flight(p, info), fixes=p.data.get("corrections"))
+              movers=[MaskFiles(p, d["layer"]["id"]).read for d in moves(p)], flight=_flight(p, info))
+    if p.data["corrections"]:
+        with ctx.stage("Applying your corrections"):
+            for i, c in enumerate(p.data["corrections"]):
+                ctx.progress((i + 1) / len(p.data["corrections"]), f"Correction {i + 1}")
+                try:
+                    _correct(p, info, pts, s, a, p.path(rel), c, JobContext(cancel=ctx.cancel_event))
+                except StudioError as e:
+                    ctx.log(f"Correction {i + 1}: {e.message}")
     old = (p.data.get("model") or {}).get("active")
     return {"model": {"active": rel, "replaces": old, "facts": r}}
+
+
+def _correct(p: Project, info: dict, pts, s, a: np.ndarray, folder: Path, c: dict, ctx: JobContext) -> list[str]:
+    from studio.media.stream import FrameStream
+    from studio.scene import correct
+    from studio.scene.build import load
+    from studio.scene.stereo import scene_cameras
+    arrays, meta = load(folder, a)
+    frame, box = int(c["frame"]), [float(np.clip(v, 0, 1)) for v in c["box"]]
+    pictures: dict[int, np.ndarray] = {}
+
+    def rgb_of(f: int) -> np.ndarray:
+        if f not in pictures:
+            pictures[f] = next(iter(FrameStream(info, pts, f, f, 1, mask_size(info), "rgb24", queue_size=1)))[1]
+        return pictures[f]
+
+    view = correct.Views(info, s, a, arrays["vertices"], meta["voxel"], rgb_of)
+    eng = engine_for(p.data.get("mask_engine", "auto"))
+    if c.get("kind"):
+        m = eng.grab(rgb_of(frame), box) if hasattr(eng, "grab") else eng.predict(rgb_of(frame), [], box)
+        h, w = m.shape
+        x0, y0, x1, y1 = (int(v) for v in np.array(box) * [w, h, w, h])
+        area = np.zeros_like(m)
+        area[y0:y1, x0:x1] = 255
+        if (m > 127).sum() < 0.06 * (area > 0).sum():  # nothing stands out there, so all of it is meant
+            m = area
+        found = [(m, str(c["kind"])[:40], 1.0)]
+    else:
+        full = next(iter(FrameStream(info, pts, frame, frame, 1, (info["width"], info["height"]), "rgb24", queue_size=1)))[1]
+        big = correct.look_closer(full, box, eng, _labeller())
+        found = [(cv2.resize(m, mask_size(info), interpolation=cv2.INTER_AREA), k, q) for m, k, q in big]
+    parts = []
+    for m, k, q in found:
+        try:
+            verts = correct.everywhere(view, frame, m, meta["views"], eng, ctx)
+            if c.get("kind") or not correct.same_ground(arrays, meta, verts, k):
+                parts.append((verts, k, q))
+        except StudioError:
+            if c.get("kind"):
+                raise
+    if not parts:
+        raise StudioError("nothing_found", "A closer look found nothing new there.", "If it is wrong, choose what it is in the menu instead.")
+    parts.sort(key=lambda q: -len(q[0]))  # small things last, because they lie on large ones
+    to_model = np.array(meta["alignment"]) @ np.linalg.inv(a)
+    return correct.assign(folder, parts, scene_cameras(s, a)[2], to_model)
+
+
+def correct_scene(p: Project, q: dict, ctx: JobContext) -> dict:
+    """Give an area another name, or look at it again: {"frame", "box", "kind" or none}."""
+    info, pts = load_media(p)
+    s, a = _scene(p)
+    rel = (p.data.get("model") or {}).get("active")
+    if not rel or not p.path(rel, "objects.json").exists():
+        raise StudioError("no_model", "There is no scene model yet.", "Press Build scene first.")
+    c = {"frame": int(q["frame"]), "box": q["box"], "kind": q.get("kind") or None}
+    with ctx.stage("Looking at the area"):
+        names = _correct(p, info, pts, s, a, p.path(rel), c, ctx)
+    return {"corrected": {"names": names, "correction": c}}
 
 
 def _flight(p: Project, info: dict) -> dict | None:
@@ -363,7 +454,7 @@ def _called(p: Project, layer_id: str, frame: int) -> str:
     side = 2.2 * max(np.ptp(x) + 1, np.ptp(y) + 1, h / 8)
     cx, cy = (x.min() + x.max()) / 2, (y.min() + y.max()) / 2
     x0, x1, y0, y1 = (int(v) for v in (max(0, cx - side / 2), min(w, cx + side / 2), max(0, cy - side / 2), min(h, cy + side / 2)))
-    share = objects.Labeller(1, 1).shares(_frame_rgb(p, frame)[y0:y1, x0:x1])
+    share = _labeller().shares(_frame_rgb(p, frame)[y0:y1, x0:x1])
     on = cv2.resize(m[y0:y1, x0:x1], (share.shape[2], share.shape[1]), interpolation=cv2.INTER_AREA) > 127
     mean = share[:, on].mean(1)
     mean[[objects.GROUPS.index(g) for g in objects.SPREAD | {"sky", "wall", "building"}]] = 0
@@ -421,7 +512,7 @@ def export(p: Project, q: dict, ctx: JobContext) -> dict:
             align_depth(p, {}, ctx)
     man = export_scene(p, target, ctx)
     return {"export": {"path": str(target), "frames": man["timing"]["frame_count"], "masks": len(man["masks"]),
-                       "occluders": len(man["occluders"]), "depth": bool(man["depth"]), "model": (man["model"] or {}).get("count", 0), "points": (man["points"] or {}).get("count", 0)}}
+                       "occluders": len(man["occluders"]), "depth": bool(man["depth"]), "moves": len(man["moves"]), "model": (man["model"] or {}).get("count", 0), "points": (man["points"] or {}).get("count", 0)}}
 
 
 def download_model(p: Project | None, q: dict, ctx: JobContext) -> dict:
@@ -465,7 +556,7 @@ def auto(p: Project, q: dict, ctx: JobContext) -> dict:
 
 
 JOBS = {f.__name__: f for f in (import_media, make_proxy, track, solve, track_point, mask_predict, mask_suggest, mask_propagate,
-                                depth, align_depth, build_scene, mask_object, track_move, export, download_model, install_addon, benchmark, auto)}
+                                depth, align_depth, build_scene, mask_object, track_move, correct_scene, export, download_model, install_addon, benchmark, auto)}
 
 
 def apply_result(p: Project, r: dict, save: bool = True) -> None:
@@ -476,6 +567,7 @@ def apply_result(p: Project, r: dict, save: bool = True) -> None:
         d["solves"], d["active_solve"], d["alignment"] = [], None, None
         d["depth"]["active"] = None
         d["model"] = {"active": None}
+        d["corrections"] = []
         d["track_edits"] = {"disabled": [], "added": []}
     if "proxy" in r:
         d["media"]["proxy"] = r["proxy"]
@@ -495,6 +587,8 @@ def apply_result(p: Project, r: dict, save: bool = True) -> None:
         p.put_layer(x)
     if "depth" in r:
         d["depth"].update(active=r["depth"]["active"], model=r["depth"]["model"])
+    if "corrected" in r:
+        d["corrections"].append(r["corrected"]["correction"])
     if "move" in r:
         from studio.motion.move import adopt_layers
         adopt_layers(p)

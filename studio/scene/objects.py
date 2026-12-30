@@ -50,14 +50,14 @@ class Labeller:
     Small things, such as houses in the distance and cars, are only recognized on enlarged parts of it. So both are combined.
     """
 
-    def __init__(self, parts: int = 3, patient: int = 1):
+    def __init__(self, parts: int = 3, patient: int = 1, sam=None):
         f = model_path("upernet-convnext-tiny") / "kinds.onnx"
         x = np.random.default_rng(0).integers(0, 255, (1, 512, 896, 3), np.uint8)
         self.g: Graph = trusted("upernet-convnext-tiny/kinds", f, None, {"picture": x})
         self.busy = threading.Lock()  # the graphics card does one thing at a time; the rest runs beside it
         self.parts = parts if self.g.gpu else patient  # every part takes about a second on a processor
-        self.sam = None
-        if is_installed("edgetam"):
+        self.sam = sam
+        if sam is None and is_installed("edgetam"):
             from studio.segmentation.sam import SamEngine
             self.sam = SamEngine("edgetam")
 
@@ -70,10 +70,10 @@ class Labeller:
         np.add.at(share, TO_GROUP, p)
         return share
 
-    def shares(self, rgb: np.ndarray) -> np.ndarray:
+    def shares(self, rgb: np.ndarray, parts: int | None = None) -> np.ndarray:
         """How likely every pixel belongs to every group, (groups, LH, LW)."""
         whole = np.stack([cv2.resize(s, (LW, LH), interpolation=cv2.INTER_LINEAR) for s in self._shares(rgb)])
-        n = self.parts
+        n = min(self.parts, parts or self.parts)
         if n < 2:
             return whole
         h, w = rgb.shape[:2]

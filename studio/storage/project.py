@@ -71,6 +71,7 @@ DEFAULTS = {
     "depth": {"model": "depth-anything-v2-small", "active": None},
     "export": {"frame_start": 1, "plate": "auto", "include": ["camera", "points", "plate", "masks", "depth", "occluders", "model"]},
     "model": {"active": None},
+    "corrections": [],  # [{"frame", "box": [x0, y0, x1, y1] in 0..1, "kind": a name or null to look again}]
 }
 
 

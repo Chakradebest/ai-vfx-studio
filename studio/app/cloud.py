@@ -21,7 +21,7 @@ from studio.tracking.solver import UNSOLVED
 
 class CloudView(QWidget):
     picked = Signal(int)
-    showChanged = Signal()
+    showChanged = Signal()  # also when the footage is to be shown instead
     modelLoaded = Signal()
     objectClicked = Signal(str, bool)
 
@@ -36,7 +36,9 @@ class CloudView(QWidget):
         self.target = np.zeros(3)
         self.through_camera = False
         self.min_conf = 0.0
-        self.color_by = "footage"
+        self.color_by = "objects"
+        self.dots: dict | None = None  # what every solved point lies on, and its color
+        self.bodies: list[dict] = []  # things that move
         self.picks: list[int] = []
         self.picking = False
         self._drag = None
@@ -72,7 +74,7 @@ class CloudView(QWidget):
         """Read the model when it, or the place of the scene, has changed."""
         p = self.st.project
         rel = p.data.get("model", {}).get("active") if p else None
-        key = (rel, str(p.data["alignment"]) if p else "")
+        key = (rel, (p.data["active_solve"], str(p.data["alignment"])) if p else "")
         if key == getattr(self, "_model_key", None) and not again:
             return
         fresh = rel != (getattr(self, "_model_key", None) or (None,))[0]
@@ -86,14 +88,76 @@ class CloudView(QWidget):
                     self._prepare(a, meta)
             except (StudioError, OSError, KeyError, ValueError) as e:
                 self.st.notice.emit("warning", "The scene model could not be read.", f"Build it again. {e}")
-        if self.model is None and self.show_as != "points":
+        if self.model is None and self.show_as not in ("points", "footage"):
             self.show_as = "points"
         elif self.model is not None and fresh:
-            self.show_as, self.map_mid, self.map_zoom = "model", None, 1.0
+            self.map_mid, self.map_zoom = None, 1.0
+            if self.show_as != "footage":
+                self.show_as = "model"
             self.frame_all()
+        self._name_points()
+        self._load_moves()
         self.modelLoaded.emit()
         self.showChanged.emit()
         self.update()
+
+    def _name_points(self) -> None:
+        """Dots take the color of the object they lie on: from the scene when it is built, before that from a first look after the solve."""
+        from studio.scene.build import color_of
+        s = self.st.solve
+        self.dots = None
+        if s is None or not len(s.xyz):
+            return
+        kinds: list[str] = []
+        if self.model is not None:
+            es = self.model["meta"]["objects"]
+            name = {e["index"]: e["kind"] for e in es}
+            of = self.model["of_points"]
+            kinds = sorted({name[i] for i in np.unique(of) if i in name})
+            table = np.full(max([*name, 0]) + 2, -1)
+            for i, k in name.items():
+                table[i] = kinds.index(k) if k in kinds else -1
+            of = np.where(of >= 0, table[of], -1)
+        elif (s.folder / "kinds.npy").exists():
+            from studio.scene.objects import GROUPS
+            g = np.load(s.folder / "kinds.npy")
+            if len(g) != len(s.xyz):
+                return
+            used = np.unique(g[g >= 0])
+            kinds = [GROUPS[i] for i in used]
+            of = np.where(g >= 0, np.searchsorted(used, np.maximum(g, 0)), -1)
+        else:
+            return
+        colors = [color_of(k) for k in kinds]
+        rgb = np.array([QColor(c).getRgb()[:3] for c in colors] + [(150, 150, 155)], np.uint8)
+        self.dots = {"of": of, "on": of >= 0, "kinds": kinds, "colors": colors, "rgb": rgb[of]}
+
+    def _load_moves(self) -> None:
+        from studio.motion.move import load
+        from studio.scene.build import color_of
+        self.bodies = []
+        if self.st.solve is None:
+            return
+        back = np.linalg.inv(self.st.alignment)
+        for d in self.st.moves:
+            try:
+                a = load(self.st.project, d, self.st.alignment)
+            except (OSError, KeyError, ValueError) as e:
+                self.st.notice.emit("warning", f"“{d['name']}” could not be read.", f"Mark it again. {e}")
+                continue
+            v, f = a["body_vertices"], a["body_faces"]
+            n = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+            n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+            side: dict[tuple, list] = {}
+            for i, t in enumerate(f):
+                for x, y in ((t[0], t[1]), (t[1], t[2]), (t[2], t[0])):
+                    side.setdefault((min(x, y), max(x, y)), []).append(i)
+            edges = [e for e, t in side.items() if len(t) < 2 or n[t[0]] @ n[t[1]] < 0.9]  # no diagonals on flat sides
+            scene = np.einsum("nij,kj->nki", a["matrix"][:, :3, :3], v) + a["matrix"][:, None, :3, 3]
+            pick = np.random.default_rng(0).permutation(len(a["vertices"]))[:30000]
+            kind = d["name"].rstrip(" 0123456789").lower()
+            self.bodies.append({"id": d["id"], "name": d["name"], "color": color_of(kind) if kind in ("car", "truck", "person") else "#FF3B3B", "frames": a["frames"], "edges": edges, "scene": scene,
+                                "solver": apply_similarity(back, scene), "matrix": a["matrix"], "xyz": a["vertices"][pick], "rgb": a["rgb"][pick], "facts": d})
 
     def _prepare(self, a: dict, meta: dict) -> None:
         v, f = a["vertices"], a["faces"]
@@ -101,7 +165,8 @@ class CloudView(QWidget):
         owner[f.ravel()] = np.repeat(a["owner"], 3)
         rng = np.random.default_rng(0)
         pick = rng.permutation(len(v))[:520_000]
-        self.model = {"meta": meta, "xyz": v[pick], "rgb": a["rgb"][pick], "owner": owner[pick]}
+        from studio.scene.correct import nearest_objects
+        self.model = {"meta": meta, "xyz": v[pick], "rgb": a["rgb"][pick], "owner": owner[pick], "of_points": nearest_objects(self._xyz, a, meta)}
         # Seen from above: the highest point of every cell, as a picture.
         lo, hi = (np.array(b)[:2] for b in meta["bounds"])
         lo, hi = np.minimum(lo, np.percentile(v[:, :2], 0.5, axis=0)), np.maximum(hi, np.percentile(v[:, :2], 99.5, axis=0))
@@ -136,7 +201,7 @@ class CloudView(QWidget):
         m["shown"] = shown
 
     def set_show(self, what: str) -> None:
-        if what != "points" and self.model is None:
+        if what not in ("points", "footage") and self.model is None:
             return
         self.show_as = what
         self.showChanged.emit()
@@ -237,6 +302,7 @@ class CloudView(QWidget):
             p.setPen(QPen(theme.stage(col), 2))
             self._lines(p, np.zeros((1, 3)), e)
         (self._solid if self.show_as == "model" and self.model is not None else self._points)(p)
+        self._moving(p)
         # camera path, broken where frames are unsolved
         ctr = self._cams[:, :3, 3]
         step = max(1, len(ctr) // 1500)
@@ -256,6 +322,29 @@ class CloudView(QWidget):
                 p.setFont(theme.font(12, 600))
                 p.drawText(QPointF(uv[0] + 10, uv[1] + 4), str(k + 1))
 
+    def _moving(self, p: QPainter) -> None:
+        """Things that move, at their place on the current frame, and their way."""
+        for b in self.bodies:
+            c = QColor(b["color"])
+            way = b["matrix"][:, :3, 3]
+            p.setPen(QPen(c, 1.6, Qt.DotLine))
+            k = max(1, len(way) // 200)
+            self._lines(p, way[::k][:-1], way[::k][1:])
+            i = int(np.clip(np.searchsorted(b["frames"], self.st.frame), 0, len(b["frames"]) - 1))
+            if b["frames"][i] == self.st.frame and not self._drag and self.show_as == "model":
+                m = b["matrix"][i]
+                uv, z = self._project(b["xyz"] @ m[:3, :3].T + m[:3, 3])
+                ok = np.isfinite(uv).all(1) & (np.nan_to_num(uv, nan=-1) >= 2).all(1) & (np.nan_to_num(uv) < [self.width() - 3, self.height() - 3]).all(1)
+                o = np.flatnonzero(ok)[np.argsort(-z[ok])]
+                q, buf = uv[o].astype(int), np.zeros((self.height(), self.width(), 4), np.uint8)
+                for dy in range(-1, 2):
+                    for dx in range(-1, 2):
+                        buf[q[:, 1] + dy, q[:, 0] + dx, :3], buf[q[:, 1] + dy, q[:, 0] + dx, 3] = b["rgb"][o], 255
+                p.drawImage(0, 0, QImage(buf.data, buf.shape[1], buf.shape[0], buf.shape[1] * 4, QImage.Format_RGBA8888))
+            v = b["scene"][i]
+            p.setPen(QPen(c, 1.8))
+            self._lines(p, v[[e[0] for e in b["edges"]]], v[[e[1] for e in b["edges"]]])
+
     def visible_points(self) -> np.ndarray:
         return self.st.solve.conf >= self.min_conf
 
@@ -273,11 +362,12 @@ class CloudView(QWidget):
         j = j[np.argsort(-z[j])]
         x, y, z = q[j, 0].astype(int), q[j, 1].astype(int), z[j]
         if self.color_by == "objects":
-            table = np.zeros((len(m["shown"]) + 1, 3), np.uint8)
+            table = np.zeros((len(m["shown"]) + 1, 3), np.float32)
             for e in m["meta"]["objects"]:
                 c = QColor(e["color"])
                 table[e["index"]] = c.red(), c.green(), c.blue()
-            c = (0.72 * table[on[j]] + 0.28 * m["rgb"][j]).astype(np.uint8)
+            light = m["rgb"][j].astype(np.float32).mean(1, keepdims=True) / 255  # the color says what it is, the brightness keeps its shape visible
+            c = np.clip(table[on[j]] * (0.45 + 0.85 * light), 0, 255).astype(np.uint8)
         else:
             c = m["rgb"][j].copy()
         sel = [e["index"] for e in m["meta"]["objects"] if e["id"] in self.chosen]
@@ -392,7 +482,9 @@ class CloudView(QWidget):
         ok = np.isfinite(uv).all(1)
         ok &= (np.nan_to_num(uv) >= 2).all(1) & (np.nan_to_num(uv) < [self.width() - 3, self.height() - 3]).all(1)
         m, uv, z = m[ok], uv[ok].astype(int), z[ok]
-        if self.color_by == "footage":
+        if self.color_by == "objects" and self.dots is not None:
+            c = self.dots["rgb"][m]
+        elif self.color_by in ("footage", "objects"):
             c = np.clip(s.rgb[m].astype(int) + 30, 0, 255).astype(np.uint8)
         else:
             v = s.conf[m] if self.color_by == "confidence" else 1 - np.clip(s.point_err[m] / 1.5, 0, 1)
@@ -465,7 +557,7 @@ class CloudView(QWidget):
 
     def mouseReleaseEvent(self, e) -> None:
         was, self._drag = self._drag, None
-        if was and self._press is not None and self.model is not None and self.show_as != "points" and (e.position() - self._press).manhattanLength() < 4:
+        if was and self._press is not None and self.model is not None and self.show_as in ("model", "map") and (e.position() - self._press).manhattanLength() < 4:
             i = self._object_at(e.position().x(), e.position().y())
             oid = next((o["id"] for o in self.model["meta"]["objects"] if o["index"] == i), "")
             self.objectClicked.emit(oid, bool(e.modifiers() & (Qt.ControlModifier | Qt.ShiftModifier)))

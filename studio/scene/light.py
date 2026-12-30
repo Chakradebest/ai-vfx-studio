@@ -126,8 +126,8 @@ def estimate(a: dict, meta: dict, ctx: JobContext | None = None, cut: np.ndarray
     more = np.zeros((0, 3), np.float32)
     if cut is not None and len(cut):  # what may go on above the picture
         high = float(np.ptp(v[:, 2]))
-        few = cut[np.random.default_rng(0).permutation(len(cut))[:2500]]
-        more = np.concatenate([few + [0, 0, h] for h in np.linspace(cell, 1.5 * high, 150)]).astype(np.float32)
+        few = cut[np.random.default_rng(0).permutation(len(cut))[:1200]]
+        more = np.concatenate([few + [0, 0, h] for h in np.linspace(cell, 1.5 * high, 90)]).astype(np.float32)
 
     def score(d: np.ndarray) -> float:
         x = lit(coarse, pv, pn, d, cell)

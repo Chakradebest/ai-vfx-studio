@@ -99,7 +99,7 @@ class ViewTools(QWidget):
         h.setSpacing(2)
         self.group = QButtonGroup(self)
         self.buttons = {}
-        for key, text, tip in (("points", "Points", "The camera path and the tracked points"), ("model", "3D model", "The reconstructed scene"), ("map", "Map", "Everything from above, with names")):
+        for key, text, tip in (("footage", "Footage", "The footage, with every dot in the color of what it lies on"), ("points", "Points", "The camera path and the tracked points"), ("model", "3D model", "The reconstructed scene"), ("map", "Map", "Everything from above, with names")):
             b = button(text, lambda k=key: cloud.set_show(k), "chip", tip=tip)
             b.setCheckable(True)
             b.setChecked(key == "points")
@@ -107,8 +107,9 @@ class ViewTools(QWidget):
             self.buttons[key] = b
             h.addWidget(b)
         h.addSpacing(12)
-        for n in ("corner", "top", "front", "side"):
-            h.addWidget(button(n.capitalize(), lambda n=n: cloud.set_view(n), "quiet", tip=f"Look from the {n}"))
+        self.sides = [button(n.capitalize(), lambda n=n: cloud.set_view(n), "quiet", tip=f"Look from the {n}") for n in ("corner", "top", "front", "side")]
+        for b in self.sides:
+            h.addWidget(b)
         cloud.showChanged.connect(self._sync)
         self._sync()
 
@@ -117,6 +118,8 @@ class ViewTools(QWidget):
         self.buttons["model"].setEnabled(have)
         self.buttons["map"].setEnabled(have)
         self.buttons[self.cloud.show_as].setChecked(True)
+        for b in self.sides:
+            b.setVisible(self.cloud.show_as != "footage")
 
 
 def _table(rows: list[tuple[str, str]]) -> str:
@@ -536,9 +539,9 @@ class TrackingPanel(Panel):
 
 # ------------------------------------------------------------------ reconstruction
 class ScenePanel(Panel):
-    def __init__(self, st: Studio, cloud, win):
+    def __init__(self, st: Studio, cloud, win, viewer):
         super().__init__()
-        self.st, self.cloud, self.win = st, cloud, win
+        self.st, self.cloud, self.win, self.viewer = st, cloud, win, viewer
         self.section("Build the scene")
         self.build = button("Build scene", self._build, "primary", "box", tip="Reconstruct everything the camera saw as separate, named objects")
         self.detail = combo([("preview", "Fast"), ("balanced", "Balanced"), ("high", "Detailed, takes longer")], lambda v: None, edition.QUALITY)
@@ -560,6 +563,21 @@ class ScenePanel(Panel):
         self.b_name = button("Rename", self._rename)
         self.b_join = button("Join", self._join, tip="Make one object of the selected ones")
         self.add(self.list, self.fact, row(self.b_mask, self.b_name, self.b_join, None, spacing=4))
+        self.b_fix = button("Correct an area", lambda: self._draw("fix"), icon="square-dashed", tip="Drag a box in the footage around something that was recognized wrongly")
+        self.fix_note = label("Something has the wrong name or color? Press this, drag a box around it in the footage and say what it is, or let the app look again.", "hint", wrap=True)
+        self.add(row(self.b_fix, None), self.fix_note)
+        self.section("Moving things")
+        self.moves = QListWidget()
+        self.moves.setMaximumHeight(110)
+        self.moves.currentItemChanged.connect(lambda *_: self._move_fact())
+        self.moves.itemDoubleClicked.connect(lambda _: self._go_to_move())
+        self.move_fact = label("", "label", wrap=True)
+        self.move_fact.setTextFormat(Qt.RichText)
+        self.b_move = button("Mark a moving thing", lambda: self._draw("moves"), "primary", "move-3d", tip="Drag a box around something that moves. Its way through the scene and its shape are measured")
+        self.b_unmove = button("Remove", self._unmove, "quiet")
+        self.stands = combo([("auto", "Find out"), ("ground", "It stays on the ground"), ("free", "It flies, falls or is carried")], lambda v: None, "auto")
+        self.move_note = label("", "hint", wrap=True)
+        self.add(self.moves, self.move_fact, row(self.b_move, self.b_unmove, None), field("Contact", self.stands), self.move_note)
         self.section("Scene")
         self.info = label("", "label", wrap=True)
         self.add(self.info)
@@ -578,7 +596,7 @@ class ScenePanel(Panel):
                      button("Turn right", lambda: self._turn(-5)), button("Automatic", self._auto, "quiet", tip="Detect the floor and direction again"), None))
         self.section("View", False)
         self.cam = check("Look through the camera", self._through)
-        self.color = combo([("footage", "Footage colors"), ("objects", "One color per kind"), ("confidence", "Confidence of points"), ("error", "Error of points")], self._color)
+        self.color = combo([("objects", "One color per kind"), ("footage", "Footage colors"), ("confidence", "Confidence of points"), ("error", "Error of points")], self._color)
         self.conf = slider(0, 100, 0, self._conf, name="Minimum confidence")
         self.add(self.cam, field("Color", self.color), field("Min. confidence", self.conf))
         cloud.picked.connect(lambda _: self.refresh())
@@ -586,8 +604,116 @@ class ScenePanel(Panel):
         for s in (st.solveChanged, st.projectChanged):
             s.connect(self.refresh)
         cloud.modelLoaded.connect(self._fill)
+        viewer.areaDrawn.connect(self._area)
+        st.jobFinished.connect(self._done)
         st.jobChanged.connect(lambda j: self._ready() if j is None or j.get("stage") == "Starting" else None)
         self._fill()
+
+    # --- drawing in the footage ---------------------------------------------
+    KINDS = ("building", "tree", "bush", "car", "truck", "person", "road", "floor", "grass", "ground", "water", "wall", "fence", "box", "table", "chair", "sofa", "lamp", "pole", "sign")
+
+    def _draw(self, what: str) -> None:
+        """Show the footage and wait for a box."""
+        self.cloud.set_show("footage")
+        s = self.st.solve
+        if s is not None and not s.frames[0] <= self.st.frame <= s.frames[-1]:
+            self.st.set_frame(int(s.frames[0]))
+        self.st.set_tool(what)
+
+    def _area(self, what: str, box: list) -> None:
+        if self.st.busy:
+            self.st.notice.emit("warning", "Another job is running.", "Wait for it to finish or cancel it.")
+        elif what == "moves":
+            if self.st.run("track_move", {"frame": self.viewer.shown, "box": box, "stands": self.stands.currentData(), "engine": self.st.project.data.get("mask_engine", "auto")}):
+                return
+        else:
+            kind = self._ask_kind()
+            if kind is not False and self.st.run("correct_scene", {"frame": self.viewer.shown, "box": box, "kind": kind or None}):
+                return
+        self.viewer.clear_area()
+
+    def _ask_kind(self):
+        """What the area shows: a kind, an empty text to look again, or False when nothing was chosen."""
+        from studio.scene.build import color_of
+        m = QMenu(self)
+        again = m.addAction(theme.icon("sparkles", "accent"), "Look again, more closely")
+        m.addSeparator()
+        for k in self.KINDS:
+            pm = QPixmap(14, 14)
+            pm.fill(QColor(color_of(k)))
+            m.addAction(QIcon(pm), k.capitalize()).setData(k)
+        m.addSeparator()
+        other = m.addAction("Something else")
+        a = m.exec(self.cursor().pos())
+        if a is None:
+            return False
+        if a is again:
+            return ""
+        if a is other:
+            t, ok = QInputDialog.getText(self, "What is it?", "Name", QLineEdit.Normal, "")
+            return t.strip().lower()[:40] if ok and t.strip() else False
+        return a.data()
+
+    def _done(self, job: str, e: dict) -> None:
+        if job not in ("correct_scene", "track_move"):
+            return
+        self.viewer.clear_area()
+        self.st.set_tool("none")
+        if e["type"] != "result":
+            return
+        if job == "correct_scene":
+            names = e["result"]["corrected"]["names"]
+            self.st.notice.emit("info", "Now there: " + ", ".join(names) + "." if names else "Nothing had to be changed.", "")
+        else:
+            d = e["result"]["move"]
+            self.st.notice.emit("info", f"“{d['name']}” is followed on {d['last'] - d['first'] + 1} frames.", "Export again to use it in Blender.")
+
+    # --- moving things ------------------------------------------------------
+    def _fill_moves(self) -> None:
+        now = self.moves.currentItem().data(Qt.UserRole) if self.moves.currentItem() else None
+        self.moves.clear()
+        for b in self.cloud.bodies:
+            pm = QPixmap(12, 12)
+            pm.fill(QColor(b["color"]))
+            i = QListWidgetItem(QIcon(pm), b["name"])
+            i.setData(Qt.UserRole, b["id"])
+            self.moves.addItem(i)
+            if b["id"] == now or self.moves.count() == 1:
+                self.moves.setCurrentItem(i)
+        some = bool(self.cloud.bodies)
+        for w in (self.moves, self.b_unmove, self.move_fact):
+            w.setVisible(some)
+        self.move_note.setText("Drag a box around a thing that moves by itself, such as a car or a box that is pushed. In Blender your objects can then stand on it, ride on it and be knocked over by it.")
+        self._move_fact()
+
+    def _move_now(self) -> dict | None:
+        i = self.moves.currentItem()
+        return next((b for b in self.cloud.bodies if i and b["id"] == i.data(Qt.UserRole)), None)
+
+    def _move_fact(self) -> None:
+        b = self._move_now()
+        if b is None:
+            self.move_fact.setText("")
+            return
+        d, u = b["facts"], "m" if self.st.project.data["scene"]["metric"] else "units"
+        f = d["facts"]
+        e = f["error_px"]
+        self.move_fact.setText(_table([("Frames", f"{d['first']} to {d['last']}"), ("Size", " × ".join(f"{v:.2f}" for v in np.ptp(b["scene"][0] @ b["matrix"][0, :3, :3], axis=0)) + f" {u}"),
+                                       ("Way", f"{np.linalg.norm(np.diff(b['matrix'][:, :3, 3], axis=0), axis=1).sum():.2f} {u}"),
+                                       ("Accuracy", f"{e:.2f} px on {f['points']} points" if e is not None else "Rough, from its outline only")]))
+
+    def _go_to_move(self) -> None:
+        b = self._move_now()
+        if b:
+            self.cloud.set_show("footage")
+            self.st.set_frame(int(b["frames"][0]))
+
+    def _unmove(self) -> None:
+        from studio.motion.move import remove
+        b = self._move_now()
+        if b and QMessageBox.question(self, "Remove moving thing", f"Forget how “{b['name']}” moves? Its mask stays in Masking.") == QMessageBox.Yes:
+            remove(self.st.project, b["id"])
+            self.st.modelChanged.emit()
 
     # --- the model ---------------------------------------------------------
     def _build(self) -> None:
@@ -599,6 +725,8 @@ class ScenePanel(Panel):
         self.build.setEnabled(free and self.st.media_ok() and not self.st.busy)
         self.build_note.setText("The camera did not move through this shot, so distances cannot be measured." if s is not None and not free else
                                 "Measures the whole scene and splits it into buildings, trees, cars, furniture and so on. The export takes it to Blender.")
+        self.b_move.setEnabled(free and self.st.media_ok() and not self.st.busy)
+        self.b_fix.setEnabled(self.cloud.model is not None and self.st.media_ok() and not self.st.busy)
         n = len(self.chosen())
         self.b_mask.setEnabled(n == 1 and not self.st.busy)
         self.b_name.setEnabled(n == 1)
@@ -628,6 +756,7 @@ class ScenePanel(Panel):
                     pm.fill(QColor(e["color"]))
                     i.setIcon(0, QIcon(pm))
         self._filling = False
+        self._fill_moves()
         self._chosen()
 
     _filling = False
@@ -793,12 +922,13 @@ class MaskPanel(Panel):
         self.discard = button("Discard", self._discard)
         self.confirm = row(self.accept, self.discard, stretch=0)
         self.prop = button("Propagate through the clip", self._propagate, "primary", "layers")
+        self.moving = button("This moves", self._moves, icon="move-3d", tip="Measure how this object moves through the scene, for physics and masks in Blender")
         self.keybtn = button("Approve this frame", self._approve, tip="Make the current result a key frame that guides propagation  K")
         self.unkey = button("Remove key frame", self._unkey, "quiet")
         self.every = combo([("", "Every frame"), ("2", "Every second frame, for slower computers")], lambda v: None, "2" if edition.LIGHT else "")
         self.every.setToolTip("Skipped frames are filled in between their neighbours")
         self.all = button("Propagate all layers together", self._propagate_all, tip="Several layers take little longer than one")
-        for w in (self.state, self.confirm, self.prop, self.all, field("Speed", self.every), row(self.keybtn, self.unkey, None)):
+        for w in (self.state, self.confirm, self.prop, self.all, field("Speed", self.every), row(self.keybtn, self.unkey, None), row(self.moving, None)):
             v.addWidget(w)
         self.visible = check("Show", lambda x: self._set("visible", x))
         self.occ = check("Covers 3D objects", lambda x: self._set("occluder", x), tip="Exported to Blender as a foreground layer")
@@ -919,6 +1049,8 @@ class MaskPanel(Panel):
         self.all.setEnabled(not busy)
         self.keybtn.setEnabled(has and not is_key and not prev)
         self.unkey.setEnabled(is_key)
+        free = st.solve is not None and st.solve.meta["kind"] in ("free", "zoom")
+        self.moving.setEnabled(free and n > 10 and not busy and not prev)
         for w, v in ((self.visible, x.visible), (self.occ, x.occluder), (self.excl, x.exclude_from_tracking), (self.refine, x.refine_edges), (self.invert, x.invert)):
             w.setChecked(v)
         self.expand.setValue(x.expand)
@@ -964,6 +1096,11 @@ class MaskPanel(Panel):
         x = self.st.layer
         if x and QMessageBox.question(self, "Delete layer", f"Delete “{x.name}”? You can bring it back with Undo until you close the project.") == QMessageBox.Yes:
             self.st.checkpoint()
+            from studio.motion.move import remove
+            for d in self.st.moves:  # its movement was measured from this mask
+                if d["layer"]["id"] == x.id:
+                    remove(self.st.project, d["id"])
+                    self.st.modelChanged.emit()
             self.st.project.data["layers"] = [q for q in self.st.project.data["layers"] if q["id"] != x.id]
             self.st.layer_id = next((q["id"] for q in self.st.project.data["layers"]), None)
             self.st.save()
@@ -993,6 +1130,9 @@ class MaskPanel(Panel):
         f.key_path(self.st.frame).unlink(missing_ok=True)
         self.st._refresh_keys(self.st.layer_id)
         self.st.masksChanged.emit(self.st.layer_id)
+
+    def _moves(self) -> None:
+        self.st.run("track_move", {"layer": self.st.layer_id})
 
     def _propagate(self) -> None:
         self._run([self.st.layer_id])
@@ -1179,6 +1319,7 @@ class ExportPage(Panel):
             parts = [f"{r['frames']:,} frames", f"{r['points']:,} points", f"{r['masks']} mask layer{'s' if r['masks'] != 1 else ''}"]
             parts += ["depth"] if r["depth"] else []
             parts += [f"a scene of {r['model']:,} objects"] if r.get("model") else []
+            parts += [f"{r['moves']} moving thing{'s' if r['moves'] != 1 else ''}"] if r.get("moves") else []
             parts += [f"{r['occluders']} occluder{'s' if r['occluders'] != 1 else ''}"] if r["occluders"] else []
             self.done.setText("Exported " + ", ".join(parts) + ".")
         elif job == "install_addon" and e["type"] == "result":

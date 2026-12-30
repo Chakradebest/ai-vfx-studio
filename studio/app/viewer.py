@@ -88,6 +88,7 @@ class _Loader(QObject):
 
 class Viewer(QWidget):
     trackHover = Signal(object)
+    areaDrawn = Signal(str, list)  # tool, box in 0..1
 
     def __init__(self, st: Studio, parent=None):
         super().__init__(parent)
@@ -99,6 +100,9 @@ class Viewer(QWidget):
         self.mode = "media"  # media, tracking, masking, depth
         self.show_points = self.show_trails = True
         self.show_errors = False
+        self.color_objects = True
+        self.dots: dict | None = None  # colors of the solved points by what they lie on, from the 3D view
+        self.bodies: list[dict] = []  # moving things, from the 3D view
         self.brush = 40
         self.depth_opacity = 1.0
         self.shown = -1
@@ -310,6 +314,10 @@ class Viewer(QWidget):
         r, m = self._rect(), self.st.project.media
         return np.asarray(xy, float) * [r.width() / m["width"], r.height() / m["height"]] + [r.x(), r.y()]
 
+    def clear_area(self) -> None:
+        self._box = None
+        self.update()
+
     def fit(self) -> None:
         self.zoom, self.pan = 1.0, QPointF(0, 0)
         self.update()
@@ -338,6 +346,8 @@ class Viewer(QWidget):
             self._paint_tracks(p)
         if self.mode == "masking":
             self._paint_prompts(p)
+        if self.mode == "scene":
+            self._paint_scene(p)
         if self._box is not None:
             p.setPen(QPen(theme.stage("accent"), 1.5))
             p.setBrush(theme.stage("accent", 0.12))
@@ -349,6 +359,54 @@ class Viewer(QWidget):
             p.drawEllipse(self._cursor, rad, rad)
             p.setPen(QPen(theme.stage("text"), 1.5, Qt.SolidLine if self.st.tool == "brush" else Qt.DashLine))
             p.drawEllipse(self._cursor, rad, rad)
+
+    def _paint_scene(self, p: QPainter) -> None:
+        """Every solved point in the color of the thing it lies on, and boxes around what moves."""
+        st = self.st
+        if st.solve is None or self.shown < 0 or not st.solve.frames[0] <= self.shown <= st.solve.frames[-1]:
+            return
+        i, m = st.solve.index(self.shown), st.project.media
+        if self.dots is not None and self.show_points:
+            uv, z = st.solve.project(i)
+            q = np.nan_to_num(uv, nan=-1)
+            ok = (z > 0) & (q >= 0).all(1) & (q[:, 0] < m["width"]) & (q[:, 1] < m["height"]) & self.dots["on"]
+            # A point is only drawn while it is really seen, not through the wall in front of it.
+            seen = self._tracked(self.shown)
+            if seen is not None:
+                ok &= seen
+            xy, of = self._to_widget(uv[ok]), self.dots["of"][ok]
+            for c in np.unique(of):
+                pts = [QPointF(x, y) for x, y in xy[of == c]]
+                p.setPen(QPen(QColor(0, 0, 0, 190), 7, Qt.SolidLine, Qt.RoundCap))
+                p.drawPoints(pts)
+                p.setPen(QPen(QColor(self.dots["colors"][c]), 5, Qt.SolidLine, Qt.RoundCap))
+                p.drawPoints(pts)
+        for b in self.bodies:
+            k = np.searchsorted(b["frames"], self.shown)
+            if k >= len(b["frames"]) or b["frames"][k] != self.shown:
+                continue
+            uv = self._to_widget(np.nan_to_num(st.solve.intrinsics(i).project_camera(b["solver"][k] @ st.solve.r[i].T + st.solve.t[i]), nan=-1e4))
+            c = QColor(b["color"])
+            for w, tone in ((3.6, QColor(0, 0, 0, 170)), (1.8, c)):
+                p.setPen(QPen(tone, w))
+                p.drawLines([QLineF(*uv[a], *uv[e]) for a, e in b["edges"]])
+            top = uv[np.argmin(uv[:, 1])]
+            p.setFont(theme.font(12, 600))
+            box = p.fontMetrics().boundingRect(b["name"]).adjusted(-6, -3, 6, 3)
+            box.moveCenter(QPointF(top[0], top[1] - 14).toPoint())
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(12, 12, 13, 200))
+            p.drawRect(box)
+            p.setPen(c.lighter(120))
+            p.drawText(box, Qt.AlignCenter, b["name"])
+
+    def _tracked(self, n: int) -> np.ndarray | None:
+        """Which solved points were followed around this frame."""
+        st = self.st
+        if st.tracks is None or st.solve.meta.get("track_key") != st.tracks.folder.name:
+            return None
+        ids = st.tracks.at(st.tracks.position(n))[0]
+        return np.isin(st.solve.point_ids, ids)
 
     def _paint_regions(self, p: QPainter) -> None:
         r = self._rect()
@@ -375,8 +433,13 @@ class Viewer(QWidget):
             return
         xy = self._to_widget(d["xy"])
         colors = {0: theme.stage("text3"), 1: theme.stage("good"), 2: theme.stage("warn"), 3: theme.stage("bad", 0.7)}
-        for s, c in colors.items():
-            m = np.flatnonzero(d["state"] == s)
+        groups = [(np.flatnonzero(d["state"] == s), c) for s, c in colors.items()]
+        if self.color_objects and self.dots is not None and self.st.solve is not None:  # good points in the color of what they lie on
+            ids = self.st.solve.point_ids
+            k = np.minimum(np.searchsorted(ids, d["ids"]), max(0, len(ids) - 1))
+            of = np.where((ids[k] == d["ids"]) & (d["state"] == 1), self.dots["of"][k], -1) if len(ids) else np.full(len(d["ids"]), -1)
+            groups = [(np.flatnonzero((d["state"] == s) & (of < 0)), c) for s, c in colors.items()] + [(np.flatnonzero(of == q), QColor(self.dots["colors"][q])) for q in np.unique(of[of >= 0])]
+        for m, c in groups:
             if not len(m):
                 continue
             for age, (own, a, b) in enumerate(d["trails"]):
@@ -390,7 +453,7 @@ class Viewer(QWidget):
             p.setPen(QPen(QColor(0, 0, 0, 150), 5, Qt.SolidLine, Qt.RoundCap))
             pts = [QPointF(x, y) for x, y in xy[m]]
             p.drawPoints(pts)
-            p.setPen(QPen(c, 3.2, Qt.SolidLine, Qt.RoundCap))
+            p.setPen(QPen(c, 3.6, Qt.SolidLine, Qt.RoundCap))
             p.drawPoints(pts)
         if self.show_errors:
             m = np.flatnonzero(np.isfinite(d["err"]))
@@ -473,6 +536,8 @@ class Viewer(QWidget):
                 else:
                     self._region.append(pos)
                     self.update()
+        elif self.mode == "scene" and t in ("fix", "moves") and e.button() == Qt.LeftButton:
+            self._drag = ("area", pos, t)
         elif self.mode == "masking" and inside:
             if t == "click":
                 k = self._suggestion_at(x, y)
@@ -495,7 +560,7 @@ class Viewer(QWidget):
             kind, start, data = self._drag
             if kind == "pan":
                 self.pan = data + (pos - start)
-            elif kind in ("box", "mbox"):
+            elif kind in ("box", "mbox", "area"):
                 self._box = QRectF(start, pos).normalized()
             elif kind == "stroke":
                 self._extend_stroke(self._to_image(pos))
@@ -532,6 +597,12 @@ class Viewer(QWidget):
             self._ensure_layer()
             self.prompts = []
             self._predict([max(0, a[0]), max(0, a[1]), min(1, b[0]), min(1, b[1])])
+        elif kind == "area" and box is not None and box.width() > 6 and box.height() > 6:
+            a, b = self._to_image(box.topLeft()), self._to_image(box.bottomRight())
+            q = [max(0.0, a[0]), max(0.0, a[1]), min(1.0, b[0]), min(1.0, b[1])]
+            if q[2] > q[0] and q[3] > q[1]:
+                self._box = box  # stays visible while it is worked on
+                self.areaDrawn.emit(data, q)
         elif kind == "stroke":
             m, self._stroke = self._stroke, None
             self.st.commit_mask(self.shown, m)

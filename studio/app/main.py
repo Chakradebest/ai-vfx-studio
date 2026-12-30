@@ -138,6 +138,8 @@ class Stage(QWidget):
         self.mask_tools = Tools(st, [("none", "hand", "Move the view  V"), ("click", "mouse-pointer-2", "Click an object  S"),
                                      ("box", "square-dashed", "Box around an object  B"), ("brush", "brush", "Paint  P"), ("erase", "eraser", "Erase  E")])
         self.view_tools = ViewTools(self.cloud)
+        self.cloud.showChanged.connect(self._shown)
+        self.cloud.modelLoaded.connect(self._dots)
         self.bar = area("strip")
         self.bar.setFixedHeight(34)
         h = QHBoxLayout(self.bar)
@@ -163,14 +165,31 @@ class Stage(QWidget):
         self.mask_tools.setVisible(space == "masking")
         self.view_tools.setVisible(space == "scene")
         self.space = space
+        self._shown()
         self.describe()
 
     space = "media"
+
+    def _shown(self) -> None:
+        """The scene workspace shows the 3D view or, for the colored dots and for drawing, the footage."""
+        if self.space == "scene":
+            video = self.cloud.show_as == "footage"
+            if video:
+                self.viewer.set_mode("scene")
+            elif self.st.tool in ("fix", "moves"):
+                self.st.set_tool("none")
+            self.stack.setCurrentWidget(self.viewer if video else self.cloud)
+            self.describe()
+
+    def _dots(self) -> None:
+        self.viewer.dots, self.viewer.bodies = self.cloud.dots, self.cloud.bodies
+        self.viewer.update()
 
     def describe(self) -> None:
         """What the mouse does now, in one line."""
         t = {"tracking": {"none": "Drag to move the picture", "select": "Drag around points to select them", "add": "Click a sharp corner to follow it",
                           "region": "Click around the area, double-click to close it"},
+             "scene": {"fix": "Drag a box around what is wrong, then say what it is", "moves": "Drag a box around the thing that moves", "none": "Every dot has the color of what it lies on" if self.cloud.show_as == "footage" else ""},
              "masking": {"none": "Drag to move the picture", "click": "Click the object. Right-click a part that does not belong", "box": "Drag a box around the object",
                          "brush": "Paint over the object. [ and ] change the size", "erase": "Paint away what does not belong"}}.get(self.space, {}).get(self.st.tool, "")
         m = self.st.project.media if self.st.project else None
@@ -222,7 +241,7 @@ class Window(QMainWindow):
         sv = QVBoxLayout(side)
         sv.setContentsMargins(1, 0, 0, 0)
         sv.addWidget(self.inspect)
-        self.panels = {"media": MediaPanel(st, self), "tracking": TrackingPanel(st, self.viewer), "scene": ScenePanel(st, self.cloud, self),
+        self.panels = {"media": MediaPanel(st, self), "tracking": TrackingPanel(st, self.viewer), "scene": ScenePanel(st, self.cloud, self, self.viewer),
                        "masking": MaskPanel(st, self.viewer, self.timeline), "depth": DepthPanel(st, self.viewer)}
         for p in self.panels.values():
             self.inspect.addWidget(p)
@@ -661,6 +680,8 @@ class Window(QMainWindow):
             self.panels["masking"]._accept()
         elif k in (Qt.Key_BracketLeft, Qt.Key_BracketRight) and self.space == "masking":
             self.panels["masking"].brush.setValue(int(self.viewer.brush * (0.85 if k == Qt.Key_BracketLeft else 1.2)) + (k == Qt.Key_BracketRight))
+        elif k == Qt.Key_Escape and st.tool in ("fix", "moves"):
+            st.set_tool("none")
         elif k == Qt.Key_Escape and st.busy:
             st.cancel()
         else:

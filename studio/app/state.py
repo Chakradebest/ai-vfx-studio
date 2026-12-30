@@ -22,7 +22,7 @@ from studio.tracking.store import TrackStore
 JOB_TITLES = {"import_media": "Importing footage", "make_proxy": "Making proxy", "track": "Tracking", "solve": "Track and solve",
               "track_point": "Tracking point", "mask_predict": "Selecting object", "mask_suggest": "Finding objects",
               "mask_propagate": "Propagating mask", "depth": "Estimating depth", "align_depth": "Aligning depth", "export": "Exporting",
-              "download_model": "Downloading model", "build_scene": "Building scene", "mask_object": "Outlining object",
+              "download_model": "Downloading model", "build_scene": "Building scene", "mask_object": "Outlining object", "track_move": "Following a moving thing", "correct_scene": "Correcting the scene",
               "install_addon": "Installing the Blender add-on", "benchmark": "Benchmark", "auto": "Automatic setup"}
 
 
@@ -175,6 +175,9 @@ class Studio(QObject):
         self.solve = self.tracks = None
         if not self.project:
             return
+        from studio.motion.move import adopt_layers
+        if adopt_layers(self.project):  # added from Blender
+            self.project.save()
         d = self.project.data
         if d["active_solve"]:
             try:
@@ -184,6 +187,20 @@ class Studio(QObject):
         key = self.solve.meta.get("track_key") if self.solve else d.get("tracks")
         if key and TrackStore.exists(self.project.path("cache", "track", key)):
             self.tracks = TrackStore(self.project.path("cache", "track", key))
+
+    @property
+    def moves(self) -> list[dict]:
+        """Things that move by themselves, measured with the active solve."""
+        from studio.motion.move import moves
+        return moves(self.project, self.project.data["active_solve"]) if self.project and self.project.data["active_solve"] else []
+
+    def look_for_moves(self) -> None:
+        """Blender can add moving things while this window is open."""
+        from studio.motion.move import adopt_layers
+        if self.project and not self.busy and adopt_layers(self.project):
+            self.save()
+            self.layersChanged.emit()
+            self.modelChanged.emit()
 
     def media_ok(self) -> bool:
         if not (self.project and self.project.media and self.pts is not None):
@@ -204,6 +221,7 @@ class Studio(QObject):
 
     # --- undo --------------------------------------------------------------
     _UNDOABLE = ("exclude_regions", "track_edits", "alignment", "scene", "layers", "range", "camera")
+    # Corrections of the scene are not here: they change the model on disk, and Build scene starts anew.
 
     def checkpoint(self) -> None:
         """Remember editable project data before a change."""
@@ -417,7 +435,9 @@ class Studio(QObject):
             self.layersChanged.emit()
             for x in r["layers"]:
                 self.masksChanged.emit(x["id"])
-        if "model" in r and isinstance(r["model"], dict):
+        if "move" in r:
+            self.layersChanged.emit()
+        if ("model" in r and isinstance(r["model"], dict)) or "corrected" in r or "move" in r:
             self.modelChanged.emit()
         if "depth" in r or "solve" in r:
             self.depthChanged.emit()
