@@ -166,6 +166,7 @@ def import_points(scene, man, root):
         return None
     with np.load(exchange.safe_join(root, man["points"]["file"]), allow_pickle=False) as z:
         xyz, rgb, conf = z["xyz"].astype(np.float32), z["rgb"], z["confidence"].astype(np.float32)
+        kinds = z["object_rgb"] if "object_rgb" in z.files else rgb
     coll = collection(scene, man, "root", "VFX %s" % man["project"]["name"])
     coll = collection(scene, man, "points", "Tracked points", coll)
     me = bpy.data.meshes.new("Tracked points")
@@ -174,6 +175,8 @@ def import_points(scene, man, root):
     col = me.color_attributes.new("Color", "FLOAT_COLOR", "POINT")
     lin = (rgb / 255.0) ** 2.2
     col.data.foreach_set("color", np.concatenate([lin, np.ones((len(lin), 1))], 1).astype(np.float32).ravel())
+    col = me.color_attributes.new("Object color", "FLOAT_COLOR", "POINT")
+    col.data.foreach_set("color", np.concatenate([(kinds / 255.0) ** 2.2, np.ones((len(lin), 1))], 1).astype(np.float32).ravel())
     me.attributes.new("confidence", "FLOAT", "POINT").data.foreach_set("value", conf)
     me.update()
     ob = _object(man, "points", "Tracked points", me, coll)
@@ -185,7 +188,7 @@ def import_points(scene, man, root):
         nt = mat.node_tree
         nt.nodes.clear()
         at, em, out = (nt.nodes.new(k) for k in ("ShaderNodeAttribute", "ShaderNodeEmission", "ShaderNodeOutputMaterial"))
-        at.attribute_name = "Color"
+        at.attribute_name = "Object color"
         nt.links.new(at.outputs["Color"], em.inputs["Color"])
         nt.links.new(em.outputs[0], out.inputs[0])
     mod = ob.modifiers.get("Show points")

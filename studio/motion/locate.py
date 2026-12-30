@@ -96,7 +96,7 @@ class Depths:
 def touch(solve: Solve, s: paths.Shot, p: paths.Path, tr: Tracks, frames: np.ndarray, deep: Depths, mask_of, ground: Callable, info: dict) -> tuple[float, float, int] | None:
     """How much larger the object has to be so that its lowest edge touches the ground: factor, uncertainty, frames used."""
     out = []
-    w, h = info["width"], info["height"]
+    w = info["width"]
     for f in deep.maps:
         i = int(np.searchsorted(frames, f))
         m = mask_of(f)

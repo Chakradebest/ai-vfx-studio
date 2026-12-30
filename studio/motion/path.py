@@ -16,7 +16,6 @@ from scipy.sparse import block_diag, bsr_matrix, coo_matrix, csc_matrix, identit
 from scipy.sparse.linalg import splu
 
 from studio.core.transforms import rotvec_to_matrix
-from studio.motion.follow import Tracks
 
 UP = np.array([0.0, 0.0, 1.0])
 

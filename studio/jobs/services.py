@@ -473,12 +473,23 @@ def track_move(p: Project, q: dict, ctx: JobContext) -> dict:
     else:
         f = int(q["frame"])
         layer = p.new_layer("Moving thing")
+        if q.get("flat"):  # drawn on the footage without lens distortion
+            k = s.intrinsics(s.index(f))
+            c = np.array(q["box"], float).reshape(2, 2) * [k.width, k.height]
+            q = {**q, "box": np.clip(k.normalized_to_pixel(k.distort_normalized(k.pinhole().pixel_to_normalized(c))) / [k.width, k.height], 0, 1).ravel().tolist()}
         with ctx.stage("Selecting object"):
             eng, rgb = engine_for(q.get("engine", "auto")), _frame_rgb(p, f)
             m = eng.grab(rgb, q["box"]) if q.get("box") and hasattr(eng, "grab") else eng.predict(rgb, q.get("points", []), q.get("box"))
             if not m.any():
                 raise StudioError("nothing_selected", "Nothing was selected there.", "Draw the box a little larger around the object.")
-        MaskFiles(p, layer.id).write(f, m, key=True)
+        for x in p.layers():  # it has a mask already
+            old = MaskFiles(p, x.id).read(f) if x.id != layer.id and not x.invert else None
+            if old is not None and old.shape == m.shape and ((old > 127) & (m > 127)).sum() > 0.7 * ((old > 127) | (m > 127)).sum():
+                p.data["layers"] = [d for d in p.data["layers"] if d["id"] != layer.id]
+                layer, q = x, {**q, "layer": x.id}
+                break
+        else:
+            MaskFiles(p, layer.id).write(f, m, key=True)
     files = MaskFiles(p, layer.id)
     lo, hi = p.frame_range
     have = [f for f in files.frames() if lo <= f <= hi]

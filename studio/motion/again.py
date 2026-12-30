@@ -124,7 +124,7 @@ def look_again(solve: Solve, shot: Shot, path: Path, tr: Tracks, pics: Pictures,
         ref_n = [np.clip((r.astype(np.float32) - m) / s * 40 + 128, 0, 255).astype(np.uint8) for r, (m, s) in zip(ref, mean)]
         mid = np.float32([[[R, R]]])
 
-        def one(i: int, x=x, normal=normal, inv=inv, ref_n=ref_n, stretch=stretch):
+        def one(i: int, x=x, normal=normal, inv=inv, ref_n=ref_n, stretch=stretch, size=size, mid=mid):
             f = int(frames[i])
             if f not in pics.of:
                 return i, [], []

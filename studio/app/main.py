@@ -750,6 +750,9 @@ def main() -> int:
     if "--worker" in sys.argv:
         from studio.jobs.worker import main as worker
         return worker()
+    if "--job" in sys.argv:
+        from studio.jobs.once import main as once
+        return once(sys.argv)
     log = logging.getLogger("studio.app")
     h = RotatingFileHandler(app_home() / "app.log", maxBytes=1_000_000, backupCount=1, encoding="utf-8")
     h.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
@@ -772,6 +775,11 @@ def main() -> int:
     sys.excepthook = hook
     w.show()
     _title_bar(w)
+    from studio.jobs.once import remember_program
+    try:
+        remember_program()
+    except OSError as e:
+        log.warning("%s", e)
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     if args and Path(args[0]).exists():
         p = Path(args[0])

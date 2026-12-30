@@ -37,7 +37,7 @@ from studio.core.transforms import apply_similarity, cv_poses_to_blender, decomp
 from studio.depth.align import to_scene_depth, visible_points
 from studio.jobs.context import JobContext
 from studio.media.ffmpeg import has_encoder, popen, tool
-from studio.media.images import write_exr, write_png
+from studio.media.images import read_exr, write_exr, write_png
 from studio.media.stream import FrameStream, fit_size
 from studio.reconstruction.pointcloud import write_ply
 from studio.schemas import exchange
@@ -277,8 +277,9 @@ def export_scene(project: Project, target: Path, ctx: JobContext | None = None) 
         }
         if "points" in inc:
             with ctx.stage("Exporting points"):
+                colors = _object_colors(project, solve, world, align)
                 np.savez(tmp / "data/points.npz", xyz=world.astype(np.float32), rgb=solve.rgb, confidence=solve.conf.astype(np.float32),
-                         error_px=solve.point_err.astype(np.float32), track_length=solve.length)
+                         **({} if colors is None else {"object_rgb": colors}), error_px=solve.point_err.astype(np.float32), track_length=solve.length)
                 write_ply(tmp / "data/points.ply", world, solve.rgb, solve.conf, solve.point_err)
                 man["points"] = {"file": "data/points.npz", "ply": "data/points.ply", "count": len(world)}
         if undist:
@@ -538,6 +539,47 @@ def _model_surface(project, align) -> tuple[np.ndarray, np.ndarray, float] | Non
     return apply_similarity(np.linalg.inv(align), a["vertices"][used]), f.reshape(-1, 3), meta["voxel"] / decompose_similarity(align)[0]
 
 
+def _export_light(folder: Path, tmp: Path, man: dict, align, meta: dict) -> None:
+    """The light that was found when the scene was built, turned with the scene."""
+    d = read_json(folder / "light.json")
+    if not d:  # built before 0.3
+        return
+    m = np.asarray(align) @ np.linalg.inv(np.array(meta["alignment"]))
+    r = m[:3, :3] / np.cbrt(np.linalg.det(m[:3, :3]))
+    to = r @ np.array(d["to_sun"])
+    man["light"] = {**{k: d[k] for k in ("kind", "sky", "sun", "softness", "sure")}, "source": d.get("source", ""), "to_sun": (to / np.linalg.norm(to)).tolist()}
+    if (folder / "surroundings.exr").exists():
+        (tmp / "light").mkdir(exist_ok=True)
+        turn = np.arctan2(r[1, 0], r[0, 0])
+        if abs(turn) < 1e-4:
+            shutil.copyfile(folder / "surroundings.exr", tmp / "light/surroundings.exr")
+        else:
+            c = read_exr(folder / "surroundings.exr")
+            write_exr(tmp / "light/surroundings.exr", {k: np.roll(c[k], -round(turn / (2 * np.pi) * c[k].shape[1]), 1) for k in "RGB"}, half=True)
+        man["light"]["surroundings"] = "light/surroundings.exr"
+
+
+def _object_colors(project, solve, world: np.ndarray, align) -> np.ndarray | None:
+    """The color of the thing every solved point lies on, as in the studio."""
+    from studio.scene.build import color_of, load
+    rel = (project.data.get("model") or {}).get("active")
+    names = None
+    if rel and (project.path(rel) / "objects.json").exists():
+        from studio.scene.correct import nearest_objects
+        a, meta = load(project.path(rel), align)
+        if meta["solve"] == solve.meta["id"]:
+            kind = {e["index"]: e["kind"] for e in meta["objects"]}
+            names = [kind.get(int(i)) for i in nearest_objects(world, a, meta)]
+    if names is None and (solve.folder / "kinds.npy").exists():
+        from studio.scene.objects import GROUPS
+        g = np.load(solve.folder / "kinds.npy")
+        names = [GROUPS[i] if i >= 0 else None for i in g] if len(g) == len(world) else None
+    if names is None:
+        return None
+    table = {k: [int(color_of(k)[i:i + 2], 16) for i in (1, 3, 5)] for k in set(names) if k}
+    return np.array([table.get(k, (150, 150, 155)) for k in names], np.uint8).reshape(-1, 3)
+
+
 def _write_moves(project, solve, tmp, man, first, last, exp, align) -> None:
     """Everything that moves by itself: where it is on every exported frame, and its shape."""
     from studio.motion.move import load, moves
@@ -609,7 +651,8 @@ def _export_model(project, tmp, man, align, ctx) -> None:
             return
         meta["objects"] = [e for e in meta["objects"] if not e["hidden"]]
         on = np.isin(a["owner"], [e["index"] for e in meta["objects"]])
-        from studio.motion.move import inside, load as load_move, moves
+        from studio.motion.move import inside, moves
+        from studio.motion.move import load as load_move
         things = [load_move(project, d, align) for d in moves(project, meta["solve"])]
         if things:  # it stood somewhere while it was filmed; there it would now stand twice
             on &= ~inside(a["vertices"], things, meta["voxel"])[a["faces"]].any(1)
@@ -620,7 +663,8 @@ def _export_model(project, tmp, man, align, ctx) -> None:
         np.savez(tmp / "model/model.npz", **a)
         write_json(tmp / "model/objects.json", {k: meta[k] for k in ("views", "voxel", "objects")})
         shutil.copytree(folder / "stills", tmp / "model/stills")
-        man["model"] = {"file": "model/model.npz", "objects": "model/objects.json", "stills": "model/stills", "count": len(meta["objects"]), "faces": int(on.sum())}
+        _export_light(folder, tmp, man, align, meta)
+        man["model"] = {"voxel": meta["voxel"], "file": "model/model.npz", "objects": "model/objects.json", "stills": "model/stills", "count": len(meta["objects"]), "faces": int(on.sum())}
 
 
 def _publish(tmp: Path, target: Path, whole: bool = True) -> None:

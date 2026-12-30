@@ -16,11 +16,14 @@ from bpy.props import (
 from bpy_extras import view3d_utils
 from bpy_extras.io_utils import ImportHelper
 
-from . import compositor, exchange, importer, model
+from . import compositor, exchange, importer, light, link, model, moves, physics
+
+NEEDS = (0, 3)  # exports of older studios lack things this add-on uses
 
 
 def _model(self, context):
     model.set_mode(context.scene, self.model_mode)
+    compositor.sync(context.scene)
 
 
 def _lit(self, context):
@@ -39,6 +42,19 @@ def _depth(self, context):
             compositor.build(scene, man, root)
         except (exchange.ManifestError, OSError):
             compositor.sync(scene)
+
+
+def _dots(self, context):
+    m = bpy.data.materials.get("VFX points")
+    n = next((n for n in m.node_tree.nodes if n.type == "ATTRIBUTE"), None) if m else None
+    if n:
+        n.attribute_name = "Object color" if self.dots == "OBJECT" else "Color"
+
+
+class VFXTS_Physics(bpy.types.PropertyGroup):
+    kind: EnumProperty(name="Is", items=physics.KINDS, default="SOLID")
+    weight: EnumProperty(name="Weight", items=[(k, n, d) for k, n, d, _ in physics.WEIGHT], default="WOOD")
+    wobble: FloatProperty(name="Softness", default=0.6, min=0, max=1, subtype="FACTOR", description="How far and how slowly jelly wobbles")
 
 
 class VFXTS_Layer(bpy.types.PropertyGroup):
@@ -65,6 +81,10 @@ class VFXTS_State(bpy.types.PropertyGroup):
     match_colors: BoolProperty(name="Keep footage colors", default=True,
                                description="Sets the view transform to Standard so the footage looks as it was filmed")
     summary: StringProperty()
+    old_export: BoolProperty()
+    slack: FloatProperty()
+    dots: EnumProperty(name="Dots", update=_dots, default="OBJECT", items=[("OBJECT", "By object", "Orange ground, blue buildings, green trees, red cars, and a color of its own for everything else"),
+                                                                           ("FOOTAGE", "As filmed", "The colors of the footage")])
     floor: BoolProperty(default=True)
     has_model: BoolProperty()
     verified: StringProperty()
@@ -107,16 +127,29 @@ def run_import(scene, man, root, what):
         n = len(model.import_model(scene, man, root))
         if n:
             done.append("a scene of %d objects" % n)
+    if "MOVES" in what:
+        n = len(moves.import_moves(scene, man, root))
+        if n:
+            done.append("%d moving thing%s" % (n, "" if n == 1 else "s"))
+    if "LIGHT" in what:
+        light.apply(scene, man, root)
+        done.append("light")
+    scene.vfxts.slack = 3.0 * float((man.get("model") or {}).get("voxel") or 0.0)
     if "COMPOSITE" in what and man.get("plate"):
         compositor.build(scene, man, root)
         done.append("compositing")
     scene.vfxts.summary = man["project"]["name"]
     scene.vfxts.floor = importer.has_floor(man)
     scene.vfxts.has_model = bool(man.get("model"))
+    try:
+        v = tuple(int(x) for x in str(man["generator"]["version"]).split(".")[:2])
+    except (KeyError, ValueError):
+        v = (0, 0)
+    scene.vfxts.old_export = v < NEEDS
     return done
 
 
-ALL = {"CAMERA", "FOOTAGE", "POINTS", "MASKS", "DEPTH", "OCCLUDERS", "COMPOSITE"}
+ALL = {"CAMERA", "FOOTAGE", "POINTS", "MASKS", "DEPTH", "OCCLUDERS", "COMPOSITE", "MOVES"}
 
 
 class VFXTS_OT_import_project(bpy.types.Operator, ImportHelper):
@@ -141,6 +174,9 @@ class VFXTS_OT_import_project(bpy.types.Operator, ImportHelper):
         context.scene.vfxts.verified = "%.3f px average, %.3f px largest" % (r["mean"], r["max"])
         if man.get("masks") and man.get("plate"):
             live(context)
+        if context.scene.vfxts.old_export:
+            self.report({"WARNING"}, "This export was made by an older studio, so its masks are less exact. Press Export again in the VFX Studio tab")
+            return {"FINISHED"}
         self.report({"INFO"}, "Imported " + ", ".join(done))
         return {"FINISHED"}
 
@@ -150,7 +186,7 @@ class VFXTS_OT_import_part(bpy.types.Operator):
     bl_idname = "vfxts.import_part"
     bl_label = "Import part"
     bl_options = {"REGISTER", "UNDO"}
-    part: EnumProperty(items=[(k, k.title(), "") for k in sorted(ALL | {"MODEL"})] + [("ALL", "All", "")])
+    part: EnumProperty(items=[(k, k.title(), "") for k in sorted(ALL | {"MODEL", "LIGHT"})] + [("ALL", "All", "")])
 
     @classmethod
     def poll(cls, context):
@@ -168,7 +204,7 @@ class VFXTS_OT_import_part(bpy.types.Operator):
         if man is None:
             return {"CANCELLED"}
         try:
-            whole = ALL | ({"MODEL"} if model.objects(context.scene) else set())  # large, so it is only refreshed when it is there
+            whole = ALL | ({"MODEL"} if model.objects(context.scene) else set()) | ({"LIGHT"} if light._sun(man) else set())  # large, so it is only refreshed when it is there
             done = run_import(context.scene, man, root, whole if self.part == "ALL" else {self.part})
         except (exchange.ManifestError, RuntimeError, OSError) as e:
             self.report({"ERROR"}, str(e))
@@ -229,21 +265,59 @@ def _views(context):
     return [a.spaces.active for w in context.window_manager.windows for a in w.screen.areas if a.type == "VIEW_3D"]
 
 
-def live(context, on=True):
-    """Show the finished picture in the 3D view: footage, objects and masks together. Blender's normal view knows nothing of masks."""
-    n = 0
+def view(context, what):
+    """FAST: the finished picture without real shadows. RENDER: with them, by Cycles. SCENE: walk around in the reconstructed scene.
+
+    Blender's normal view knows nothing of masks, so the first two show what the compositor makes of footage, objects and masks.
+    """
+    n, scene = 0, context.scene
     for s in _views(context):
-        s.shading.use_compositor = "CAMERA" if on else "DISABLED"
-        if on:
-            s.shading.type = "MATERIAL"
+        n += 1
+        s.shading.use_compositor = "DISABLED" if what == "SCENE" else "CAMERA"
+        if what == "SCENE":
+            s.shading.type, s.shading.light, s.shading.color_type = "SOLID", "STUDIO", "TEXTURE"
+            if s.region_3d.view_perspective == "CAMERA":
+                s.region_3d.view_perspective = "PERSP"
+        else:
+            s.shading.type = "MATERIAL" if what == "FAST" else "RENDERED"
             s.region_3d.view_perspective = "CAMERA"
-            n += 1
-        elif s.shading.type in {"MATERIAL", "RENDERED"}:
-            s.shading.type = "SOLID"
-    for ob in context.scene.objects:  # the dots would be drawn over the footage
-        if str(ob.get(importer.TAG, "")).endswith(":points"):
-            ob.hide_set(on)
+            if what == "FAST":
+                s.shading.use_scene_lights = s.shading.use_scene_world = light_ready(scene)
+    for ob in scene.objects:  # the dots, and in the fast view the filmed surfaces, would be drawn over the footage
+        tag = str(ob.get(importer.TAG, ""))
+        if tag.endswith(":points"):
+            ob.hide_set(what != "SCENE")
+        elif ":model:" in tag or ":move:" in tag:
+            ob.hide_set(what == "FAST")
     return n
+
+
+def live(context, on=True):
+    return view(context, "FAST" if on else "SCENE")
+
+
+def light_ready(scene):
+    return any(str(o.get(importer.TAG, "")).endswith(":sun") for o in scene.objects)
+
+
+class VFXTS_OT_view(bpy.types.Operator):
+    """What the 3D view shows"""
+    bl_idname = "vfxts.view"
+    bl_label = "Show"
+    what: EnumProperty(items=[("FAST", "Fast", ""), ("RENDER", "Rendered", ""), ("SCENE", "3D scene", "")])
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path)
+
+    @classmethod
+    def description(cls, context, p):
+        return {"FAST": "Footage, your objects and the masks together, fast enough to work in", "RENDER": "The same with real light, shadows and reflections. Slower",
+                "SCENE": "Leave the camera and look at the reconstructed scene from all sides"}[p.what]
+
+    def execute(self, context):
+        view(context, self.what)
+        return {"FINISHED"}
 
 
 class VFXTS_OT_live(bpy.types.Operator):
@@ -261,8 +335,310 @@ class VFXTS_OT_live(bpy.types.Operator):
         return {"FINISHED"}
 
 
+# --- work for the studio -------------------------------------------------------
+_job = None  # (link.Job, scene name, what to do with the result)
+_said = ""
+
+
+def _ask(op, context, name, params, done):
+    global _job, _said
+    if _job:
+        op.report({"WARNING"}, "The studio is still busy with the last request")
+        return {"CANCELLED"}
+    man, root = _load(op, context)
+    if man is None:
+        return {"CANCELLED"}
+    if link.command() is None:
+        op.report({"ERROR"}, "VFX Studio was not found on this computer. Open it once, then try again")
+        return {"CANCELLED"}
+    project = link.project_of(root)
+    if project is None:
+        op.report({"ERROR"}, "The studio project of this export was not found. Do this in the studio, then export again")
+        return {"CANCELLED"}
+    try:
+        _job = link.Job(project, name, dict(params, **({"export": root} if name == "track_move" else {"target": root}))), context.scene.name, done
+    except OSError as e:
+        op.report({"ERROR"}, "The studio could not be started: %s" % e)
+        return {"CANCELLED"}
+    _said = ""
+    bpy.app.timers.register(_poll, first_interval=0.3)
+    return {"FINISHED"}
+
+
+def _redraw():
+    for w in bpy.context.window_manager.windows:
+        for a in w.screen.areas:
+            if a.type == "VIEW_3D":
+                a.tag_redraw()
+
+
+def _poll():
+    global _job, _said
+    if _job is None:
+        return None
+    job, scene, done = _job
+    end = job.poll()
+    _redraw()
+    if end is None:
+        return 0.3
+    _job = None
+    kind, data = end
+    if kind == "error":
+        _said = str(data)
+        return None
+    s = bpy.data.scenes.get(scene)
+    if s:
+        try:
+            _said = done(s, data) or ""
+        except (exchange.ManifestError, RuntimeError, OSError) as e:
+            _said = str(e)
+    _redraw()
+    return None
+
+
+def _moved(scene, data):
+    man, root = exchange.load(bpy.path.abspath(scene.vfxts.path))
+    what = {"MASKS", "OCCLUDERS", "MOVES", "COMPOSITE"} | ({"MODEL"} if model.objects(scene) else set())
+    run_import(scene, man, root, what)
+    d = data["move"]
+    e = d["facts"]["error_px"]
+    return "%s: followed on %d frames, %s" % (d["name"], d["last"] - d["first"] + 1, "%.2f px error" % e if e is not None else "roughly, from its outline")
+
+
+def _again(scene, data):
+    man, root = exchange.load(bpy.path.abspath(scene.vfxts.path))
+    run_import(scene, man, root, ALL | ({"MODEL"} if model.objects(scene) else set()))
+    return "The export is up to date"
+
+
+class VFXTS_OT_export_again(bpy.types.Operator):
+    """Let the studio on this computer write this export anew, with everything the current version can do. Then it is imported again"""
+    bl_idname = "vfxts.export_again"
+    bl_label = "Export again"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path) and _job is None
+
+    def execute(self, context):
+        return _ask(self, context, "export", {}, _again)
+
+
+class VFXTS_OT_stop(bpy.types.Operator):
+    """Stop what the studio is doing"""
+    bl_idname = "vfxts.stop_job"
+    bl_label = "Stop"
+
+    def execute(self, context):
+        global _job, _said
+        if _job:
+            _job[0].cancel()
+            _job, _said = None, "Stopped"
+        return {"FINISHED"}
+
+
+def _frame_box(context, region, r3d):
+    """The picture of the solved camera on the screen: left, bottom, width, height."""
+    cam = context.scene.camera
+    q = [view3d_utils.location_3d_to_region_2d(region, r3d, cam.matrix_world @ p) for p in cam.data.view_frame(scene=context.scene)]
+    if any(p is None for p in q):
+        return None
+    x, y = [p.x for p in q], [p.y for p in q]
+    return min(x), min(y), max(x) - min(x), max(y) - min(y)
+
+
+class VFXTS_OT_mark_move(bpy.types.Operator):
+    """Drag a box around something in the footage that moves. The studio finds out how it moves and what shape it has"""
+    bl_idname = "vfxts.mark_move"
+    bl_label = "Mark a moving thing"
+
+    stands: EnumProperty(name="Contact", items=[("auto", "Find out", ""), ("ground", "It stays on the ground", ""), ("free", "It flies, falls or is carried", "")], default="auto")
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path) and _job is None and context.scene.camera is not None
+
+    def invoke(self, context, event):
+        if context.area is None or context.area.type != "VIEW_3D":
+            self.report({"ERROR"}, "Use this in the 3D view")
+            return {"CANCELLED"}
+        if context.space_data.region_3d.view_perspective != "CAMERA":
+            context.space_data.region_3d.view_perspective = "CAMERA"
+        self.region = next(r for r in context.area.regions if r.type == "WINDOW")
+        self.a = self.b = None
+        self.draw_on = bpy.types.SpaceView3D.draw_handler_add(self._draw, (), "WINDOW", "POST_PIXEL")
+        context.window.cursor_modal_set("CROSSHAIR")
+        context.workspace.status_text_set("Drag a box around the thing that moves    Esc: cancel")
+        context.window_manager.modal_handler_add(self)
+        return {"RUNNING_MODAL"}
+
+    def _draw(self):
+        if self.a is None or self.b is None:
+            return
+        import gpu
+        from gpu_extras.batch import batch_for_shader
+        (x0, y0), (x1, y1) = self.a, self.b
+        sh = gpu.shader.from_builtin("UNIFORM_COLOR")
+        gpu.state.blend_set("ALPHA")
+        sh.uniform_float("color", (1, 0.2, 0.2, 0.15))
+        batch_for_shader(sh, "TRI_FAN", {"pos": [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]}).draw(sh)
+        sh.uniform_float("color", (1, 0.25, 0.25, 1))
+        batch_for_shader(sh, "LINE_LOOP", {"pos": [(x0, y0), (x1, y0), (x1, y1), (x0, y1)]}).draw(sh)
+        gpu.state.blend_set("NONE")
+
+    def modal(self, context, event):
+        if event.type in {"ESC", "RIGHTMOUSE"}:
+            return self._end(context, {"CANCELLED"})
+        at = (event.mouse_x - self.region.x, event.mouse_y - self.region.y)
+        if event.type == "LEFTMOUSE" and event.value == "PRESS":
+            self.a = self.b = at
+        elif event.type == "MOUSEMOVE" and self.a:
+            self.b = at
+            context.area.tag_redraw()
+        elif event.type == "LEFTMOUSE" and event.value == "RELEASE" and self.a:
+            f = _frame_box(context, self.region, context.space_data.region_3d)
+            (x0, x1), (y0, y1) = sorted((self.a[0], at[0])), sorted((self.a[1], at[1]))
+            if f is None or x1 - x0 < 5 or y1 - y0 < 5:
+                self.a = None
+                return {"RUNNING_MODAL"}
+            box = [(x0 - f[0]) / f[2], 1 - (y1 - f[1]) / f[3], (x1 - f[0]) / f[2], 1 - (y0 - f[1]) / f[3]]
+            return self._end(context, mark(self, context, box, self.stands))
+        elif event.type in {"MIDDLEMOUSE", "WHEELUPMOUSE", "WHEELDOWNMOUSE"}:
+            return {"PASS_THROUGH"}
+        return {"RUNNING_MODAL"}
+
+    def _end(self, context, result):
+        bpy.types.SpaceView3D.draw_handler_remove(self.draw_on, "WINDOW")
+        context.window.cursor_modal_restore()
+        context.workspace.status_text_set(None)
+        context.area.tag_redraw()
+        return result
+
+
+def mark(op, context, box, stands="auto"):
+    """box is x0, y0, x1, y1 in the picture, 0..1 from the top left."""
+    box = [min(1.0, max(0.0, v)) for v in box]
+    if box[2] - box[0] < 0.004 or box[3] - box[1] < 0.004:
+        op.report({"WARNING"}, "The box is outside the picture")
+        return {"CANCELLED"}
+    man, _ = _load(op, context)
+    if man is None:
+        return {"CANCELLED"}
+    f = context.scene.frame_current - man["timing"]["frame_start"] + man["source"]["first_frame"]
+    if not man["source"]["first_frame"] <= f <= man["source"]["last_frame"]:
+        op.report({"WARNING"}, "Go to a frame of the footage first")
+        return {"CANCELLED"}
+    return _ask(op, context, "track_move", {"frame": f, "box": box, "flat": True, "stands": stands}, _moved)
+
+
+class VFXTS_OT_object_moves(bpy.types.Operator):
+    """The selected object of the reconstructed scene moves in the footage. Go to a frame where it is clearly visible first"""
+    bl_idname = "vfxts.object_moves"
+    bl_label = "The selected object moves"
+
+    @classmethod
+    def poll(cls, context):
+        o = context.active_object
+        return _job is None and context.scene.camera is not None and o is not None and ":model:" in str(o.get(importer.TAG, ""))
+
+    def execute(self, context):
+        from bpy_extras.object_utils import world_to_camera_view
+        ob = context.active_object
+        q = [world_to_camera_view(context.scene, context.scene.camera, ob.matrix_world @ v.co) for v in ob.data.vertices[:: max(1, len(ob.data.vertices) // 2000)]]
+        q = [(p.x, 1 - p.y) for p in q if p.z > 0 and -0.2 < p.x < 1.2 and -0.2 < p.y < 1.2]
+        if len(q) < 8:
+            self.report({"WARNING"}, "It is not visible on this frame. Go to a frame that shows it")
+            return {"CANCELLED"}
+        x, y = [p[0] for p in q], [p[1] for p in q]
+        return mark(self, context, [min(x) - 0.01, min(y) - 0.01, max(x) + 0.01, max(y) + 0.01])
+
+
+# --- light and physics ----------------------------------------------------------
+class VFXTS_OT_match_light(bpy.types.Operator):
+    """Light your objects like the footage: the sun where it stood, the sky, reflections of the real place, and shadows that fall on the real surfaces. Renders with Cycles"""
+    bl_idname = "vfxts.match_light"
+    bl_label = "Match light and shadows"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path)
+
+    def execute(self, context):
+        man, root = _load(self, context)
+        if man is None:
+            return {"CANCELLED"}
+        scene = context.scene
+        try:
+            if man.get("model") and not model.objects(scene):
+                model.import_model(scene, man, root)
+            d = light.apply(scene, man, root)
+        except (exchange.ManifestError, RuntimeError, OSError) as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        scene.vfxts.model_mode = "SHADOWS"
+        light.cycles(scene)
+        if not man.get("model") and _own(context.active_object):
+            importer.shadow_floor(context, man, context.active_object)
+        other = light.lamps(scene, man)
+        text = {"flight record": "The sun stands where it stood during the flight", "picture": "The sun was found from the shadows in the footage"}.get(d.get("source"), "No clear sun was found, so the light is soft")
+        if not man.get("model"):
+            text = "Build the scene in the studio and export again to get the real light. Until then the light is soft"
+        if other:
+            text += ". Your own lamp %s shines too. Turn it off if it is too bright" % other[0].name
+        self.report({"INFO"} if man.get("model") else {"WARNING"}, text)
+        return {"FINISHED"}
+
+
+class VFXTS_OT_physics(bpy.types.Operator):
+    """Let your objects fall, stand on real surfaces, ride on moving things and be knocked over by them. Press again after every change"""
+    bl_idname = "vfxts.physics"
+    bl_label = "Calculate physics"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path)
+
+    def execute(self, context):
+        man, root = _load(self, context)
+        if man is None:
+            return {"CANCELLED"}
+        if man.get("model") and not model.objects(context.scene):
+            model.import_model(context.scene, man, root)
+        wm = context.window_manager
+        wm.progress_begin(0, 100)
+        try:
+            r = physics.bake(context, man, lambda f: wm.progress_update(int(100 * f)))
+        except RuntimeError as e:
+            self.report({"ERROR"}, str(e))
+            return {"CANCELLED"}
+        finally:
+            wm.progress_end()
+        if r is None:
+            self.report({"WARNING"}, "Add an object of your own first, for example with Shift A")
+            return {"CANCELLED"}
+        self.report({"INFO"}, "Calculated for %d object%s and %d moving thing%s. Play the scene" % (r["objects"], "" if r["objects"] == 1 else "s", r["real"], "" if r["real"] == 1 else "s"))
+        return {"FINISHED"}
+
+
+class VFXTS_OT_no_physics(bpy.types.Operator):
+    """Remove the calculated movement. Your objects go back to where you put them"""
+    bl_idname = "vfxts.no_physics"
+    bl_label = "Remove physics"
+    bl_options = {"REGISTER", "UNDO"}
+
+    @classmethod
+    def poll(cls, context):
+        return context.scene.rigidbody_world is not None
+
+    def execute(self, context):
+        physics.clear(context.scene)
+        return {"FINISHED"}
+
+
 def _own(ob):
-    return ob is not None and importer.TAG not in ob and ob.type not in {"CAMERA", "LIGHT"}
+    return ob is not None and importer.TAG not in ob and not ob.get("vfxts_core") and ob.type not in {"CAMERA", "LIGHT"}
 
 
 class VFXTS_OT_place(bpy.types.Operator):
@@ -360,7 +736,117 @@ class VFXTS_PT_main(bpy.types.Panel):
         if not st.path:
             return
         col.label(text=st.summary or os.path.basename(os.path.dirname(st.path)), icon="CHECKMARK")
-        col.operator("vfxts.import_part", icon="FILE_REFRESH", text="Update imported assets").part = "ALL"
+        if st.old_export:
+            box = col.box().column()
+            box.label(text="Made by an older studio:", icon="ERROR")
+            box.label(text="masks are less exact.")
+            box.operator("vfxts.export_again", icon="FILE_REFRESH")
+        else:
+            col.operator("vfxts.import_part", icon="FILE_REFRESH", text="Update imported assets").part = "ALL"
+        if _job:
+            row = col.row(align=True)
+            row.progress(factor=_job[0].fraction, text=_job[0].text)
+            row.operator("vfxts.stop_job", text="", icon="X")
+        elif _said:
+            for i, line in enumerate(_wrap(_said, max(18, int(context.region.width / 8.5)))):
+                col.label(text=line, icon="INFO" if i == 0 else "BLANK1")
+        col.separator()
+        col.label(text="Show in the 3D view")
+        row = col.row(align=True)
+        s = context.space_data.shading
+        now = "SCENE" if s.use_compositor == "DISABLED" or s.type not in {"MATERIAL", "RENDERED"} else "RENDER" if s.type == "RENDERED" else "FAST"
+        for k, t in (("FAST", "Fast"), ("RENDER", "Rendered"), ("SCENE", "3D scene")):
+            row.operator("vfxts.view", text=t, depress=now == k).what = k
+
+
+def _wrap(text, n):
+    out, line = [], ""
+    for w in text.split():
+        if line and len(line) + len(w) + 1 > n:
+            out.append(line)
+            line = w
+        else:
+            line = (line + " " + w).strip()
+    return [*out, line]
+
+
+class VFXTS_PT_moves(bpy.types.Panel):
+    bl_label = "Moving things"
+    bl_parent_id = "VFXTS_PT_main"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path)
+
+    def draw(self, context):
+        col = self.layout.column()
+        big = col.column()
+        big.scale_y = 1.4
+        big.operator("vfxts.mark_move", icon="TRACKING")
+        o = context.active_object
+        if o is not None and ":model:" in str(o.get(importer.TAG, "")):
+            col.operator("vfxts.object_moves", icon="OBJECT_DATA", text="“%s” moves" % o.name)
+        found = moves.objects(context.scene)
+        for ob in found:
+            col.label(text=ob.name, icon="CON_FOLLOWPATH")
+        if not found:
+            col.label(text="Drag a box around what moves", icon="INFO")
+
+
+class VFXTS_PT_light(bpy.types.Panel):
+    bl_label = "Light and shadows"
+    bl_parent_id = "VFXTS_PT_main"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path)
+
+    def draw(self, context):
+        col = self.layout.column()
+        big = col.column()
+        big.scale_y = 1.4
+        big.operator("vfxts.match_light", icon="LIGHT_SUN")
+        sun = next((o for o in context.scene.objects if str(o.get(importer.TAG, "")).endswith(":sun")), None)
+        if sun:
+            col.prop(sun.data, "energy", text="Sun")
+            col.prop(sun.data, "angle", text="Shadow softness")
+            w = context.scene.world
+            n = w.node_tree.nodes.get("Sky light") if w and w.node_tree else None
+            if n:
+                col.prop(n.inputs[1], "default_value", text="Sky")
+            col.prop(sun, "rotation_euler", index=2, text="Turn the sun")
+
+
+class VFXTS_PT_physics(bpy.types.Panel):
+    bl_label = "Physics"
+    bl_parent_id = "VFXTS_PT_main"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+
+    @classmethod
+    def poll(cls, context):
+        return bool(context.scene.vfxts.path)
+
+    def draw(self, context):
+        col, o = self.layout.column(), context.active_object
+        if _own(o) and o.type == "MESH":
+            col.label(text=o.name, icon="MESH_DATA")
+            col.prop(o.vfxts_physics, "kind")
+            if o.vfxts_physics.kind in {"SOLID", "JELLY"}:
+                col.prop(o.vfxts_physics, "weight")
+            if o.vfxts_physics.kind == "JELLY":
+                col.prop(o.vfxts_physics, "wobble")
+        else:
+            col.label(text="Select an object of your own", icon="INFO")
+        big = col.column()
+        big.scale_y = 1.4
+        big.operator("vfxts.physics", icon="PHYSICS")
+        if context.scene.rigidbody_world:
+            col.operator("vfxts.no_physics", icon="X")
 
 
 class VFXTS_PT_model(bpy.types.Panel):
@@ -397,6 +883,8 @@ class VFXTS_PT_parts(bpy.types.Panel):
         return bool(context.scene.vfxts.path)
 
     def draw(self, context):
+        self.layout.prop(context.scene.vfxts, "dots")
+        self.layout.operator("vfxts.shadow_floor", icon="MESH_PLANE")
         g = self.layout.grid_flow(columns=2, align=True, even_columns=True)
         for part, text, icon in (("CAMERA", "Solved camera", "CAMERA_DATA"), ("POINTS", "Point cloud", "OUTLINER_OB_POINTCLOUD"),
                                  ("FOOTAGE", "Footage", "SEQUENCE"), ("MASKS", "Masks", "MOD_MASK"),
@@ -421,7 +909,6 @@ class VFXTS_PT_place(bpy.types.Panel):
         big = col.column()
         big.scale_y = 1.4
         big.operator("vfxts.place", icon="SNAP_FACE")
-        col.operator("vfxts.shadow_floor", icon="LIGHT_SUN")
         if not context.scene.vfxts.floor:
             col.label(text="No floor was found in this shot.", icon="ERROR")
             col.label(text="Always use Place on footage here.")
@@ -440,9 +927,6 @@ class VFXTS_PT_occlusion(bpy.types.Panel):
     def draw(self, context):
         st, col = context.scene.vfxts, self.layout.column()
         col.operator("vfxts.import_part", icon="NODE_COMPOSITING", text="Create compositing setup").part = "COMPOSITE"
-        s = context.space_data.shading
-        on = s.use_compositor != "DISABLED" and s.type in {"MATERIAL", "RENDERED"}
-        col.operator("vfxts.live_masks", icon="HIDE_OFF" if on else "HIDE_ON", text="Masks are shown in the view" if on else "Show masks in the view", depress=on)
         col.prop(st, "match_colors")
         if len(st.layers):
             col.template_list("VFXTS_UL_layers", "", st, "layers", st, "active_layer", rows=3)
@@ -509,17 +993,25 @@ def _diagnostics(path):
     return _diag_cache[key]
 
 
-CLASSES = (VFXTS_Layer, VFXTS_State, VFXTS_OT_import_project, VFXTS_OT_import_part, VFXTS_OT_verify, VFXTS_OT_holdout, VFXTS_OT_live, VFXTS_OT_place, VFXTS_OT_shadows,
-           VFXTS_UL_layers, VFXTS_PT_main, VFXTS_PT_place, VFXTS_PT_model, VFXTS_PT_parts, VFXTS_PT_occlusion, VFXTS_PT_diagnostics)
+CLASSES = (VFXTS_Physics, VFXTS_Layer, VFXTS_State, VFXTS_OT_import_project, VFXTS_OT_import_part, VFXTS_OT_verify, VFXTS_OT_holdout, VFXTS_OT_view, VFXTS_OT_live, VFXTS_OT_place, VFXTS_OT_shadows,
+           VFXTS_OT_export_again, VFXTS_OT_stop, VFXTS_OT_mark_move, VFXTS_OT_object_moves, VFXTS_OT_match_light, VFXTS_OT_physics, VFXTS_OT_no_physics,
+           VFXTS_UL_layers, VFXTS_PT_main, VFXTS_PT_place, VFXTS_PT_moves, VFXTS_PT_physics, VFXTS_PT_light, VFXTS_PT_model, VFXTS_PT_parts, VFXTS_PT_occlusion, VFXTS_PT_diagnostics)
 
 
 def register():
     for c in CLASSES:
         bpy.utils.register_class(c)
     bpy.types.Scene.vfxts = PointerProperty(type=VFXTS_State)
+    bpy.types.Object.vfxts_physics = PointerProperty(type=VFXTS_Physics)
 
 
 def unregister():
-    del bpy.types.Scene.vfxts
+    global _job
+    if _job:
+        _job[0].cancel()
+        _job = None
+    if bpy.app.timers.is_registered(_poll):
+        bpy.app.timers.unregister(_poll)
+    del bpy.types.Scene.vfxts, bpy.types.Object.vfxts_physics
     for c in reversed(CLASSES):
         bpy.utils.unregister_class(c)

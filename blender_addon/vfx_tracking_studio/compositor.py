@@ -91,6 +91,8 @@ def build(scene, man, root):
     cg = b.node("CompositorNodeRLayers", "Rendered objects", -900, 200)
     cg.scene = scene
     z = cg.outputs["Depth"]
+    # A shadow on a real surface has no distance of its own. The scene has decided already that this surface is seen, so no mask covers it.
+    bare = b.math("SUBTRACT", 1.0, b.math("MULTIPLY", b.math("GREATER_THAN", z, 1e8, "No object", -640, 60), b.value("Shadows count", 0.0, -640, -60), "Shadow", -460, 60), "Not a shadow", -300, 60)
     total = None
     t = man["timing"]
     frames = np.arange(t["frame_start"], t["frame_start"] + t["frame_count"])
@@ -121,8 +123,9 @@ def build(scene, man, root):
             away = vn.outputs[0]
             if zm is not None:  # a distance for every pixel, because large things are nearer at one end
                 away = b.sequence(zm, "Distances " + nm, man, -900, y - 200)
-            limit = b.math("ADD", away, off, "Limit " + nm, -220, y - 200)
+            limit = b.math("ADD", away, b.math("ADD", off, b.value("Slack " + layer.layer_id, 0.0, -600, y - 320), "Moved " + nm, -420, y - 320), "Limit " + nm, -220, y - 200)
             behind = b.math("GREATER_THAN", z, limit, "Behind " + nm, -20, y - 160)
+            behind = b.math("MULTIPLY", behind, bare, "Really behind " + nm, 70, y - 240)
             gate = b.math("MAXIMUM", gate, behind, "Gate " + nm, 160, y - 100)
         on = b.value(_on_name(layer), 1.0, 160, y - 220)
         gate = b.math("MULTIPLY", gate, on, "Enabled " + nm, 340, y - 120)
@@ -191,6 +194,9 @@ def sync(scene):
         put(_front_name(x), 1.0 if x.mode == "FRONT" else 0.0)
         put(_on_name(x), 0.0 if x.mode == "OFF" else 1.0)
         put(_bias_name(x), x.bias)
+        # Shadows lie on the real surface itself. Its measured shape is not exact, and must not cut holes into them.
+        put("Slack " + x.layer_id, st.slack if st.model_mode == "SHADOWS" else 0.0)
+    put("Shadows count", 1.0 if st.model_mode == "SHADOWS" else 0.0)
     put("Depth on", 1.0 if st.use_depth else 0.0)
     put("Depth start", 1.0 + st.depth_tolerance)
     put("Depth softness", max(1e-3, st.depth_softness))

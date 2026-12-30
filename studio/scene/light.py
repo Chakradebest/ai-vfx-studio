@@ -240,10 +240,10 @@ def _unknown(color: np.ndarray, lum: np.ndarray) -> dict:
 def surroundings(views: list[tuple[np.ndarray, np.ndarray, np.ndarray]], size: tuple[int, int] = (1024, 512)) -> np.ndarray:
     """What was filmed as one picture of all directions, for reflections. views are (picture, 3 x 3 camera matrix, scene to camera).
 
-    Blender's layout: the middle looks along -Y... the caller gets longitude by atan2(y, x), from -180 degrees at the left edge to 180.
+    The layout is Blender's: longitude is atan2(y, x), from 180 degrees at the left edge to -180 at the right one.
     """
     w, h = size
-    lon, lat = np.meshgrid((np.arange(w) + 0.5) / w * 2 * np.pi - np.pi, np.pi / 2 - (np.arange(h) + 0.5) / h * np.pi)
+    lon, lat = np.meshgrid(np.pi - (np.arange(w) + 0.5) / w * 2 * np.pi, np.pi / 2 - (np.arange(h) + 0.5) / h * np.pi)
     d = np.stack([np.cos(lat) * np.cos(lon), np.cos(lat) * np.sin(lon), np.sin(lat)], -1).astype(np.float32)
     total, weight = np.zeros((h, w, 3), np.float32), np.zeros((h, w), np.float32)
     for pic, k, r in views:
