@@ -1,7 +1,7 @@
 """One job for another program, such as the Blender add-on: VFX Studio --job <name> --project <folder> --params <json> --status <file>.
 
-The status file gets one JSON object per line: progress, warning, result or error. project.json is not touched, because the window may have
-the project open. Only jobs that keep their results in folders of their own are allowed.
+The status file gets one JSON object per line: progress, warning, result or error. A project that a window has open is never saved from here:
+the jobs that can run then keep their results in folders of their own.
 """
 
 from __future__ import annotations
@@ -12,8 +12,20 @@ import os
 import sys
 import traceback
 from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
-ALLOWED = ("track_move", "export")
+FREE = ("track_move", "cut_out", "export")  # these keep project.json as it is
+SAVING = ("map_scene", "set_place")
+OWN = ("track_video",)  # makes a project
+
+
+def opened_by(folder: Path) -> bool:
+    """Whether a window of the studio has this project open."""
+    import psutil
+    try:
+        return psutil.pid_exists(int((folder / ".open").read_text()))
+    except (OSError, ValueError):
+        return False
 
 
 def main(argv: list[str]) -> int:
@@ -39,16 +51,22 @@ def main(argv: list[str]) -> int:
         try:
             from studio.core.errors import StudioError
             from studio.jobs.context import JobContext
+            from studio.jobs.remote import JOBS as MORE
             from studio.jobs.services import JOBS
             from studio.motion.move import adopt_layers
             from studio.storage.project import Project
-            if a["--job"] not in ALLOWED:
+            job = a["--job"]
+            if job not in (*FREE, *SAVING, *OWN):
                 raise StudioError("not_allowed", "This job can only be started in the studio.")
-            p = Project.open(a["--project"])
-            adopt_layers(p)
+            p = None
+            if job not in OWN:
+                p = Project.open(a["--project"])
+                if job in SAVING and opened_by(p.root):
+                    raise StudioError("in_use", "This project is open in VFX Studio.", "Close it there, or do this in the studio.")
+                adopt_layers(p)
             ctx = JobContext(send)
             log.info("start %s for another program", a["--job"])
-            r = JOBS[a["--job"]](p, json.loads(a.get("--params") or "{}"), ctx)
+            r = (MORE.get(job) or JOBS[job])(p, json.loads(a.get("--params") or "{}"), ctx)
             log.info("done %s %s", a["--job"], ctx.timings)
             send({"type": "result", "result": r})
             return 0

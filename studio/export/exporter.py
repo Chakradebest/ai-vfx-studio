@@ -11,6 +11,8 @@
 
 from __future__ import annotations
 
+import contextlib
+import os
 import re
 import shutil
 import subprocess
@@ -113,6 +115,29 @@ def check(project: Project) -> list[dict]:
         elif miss:
             add("warning", f"“{x.name}” is missing on {miss} frames, which will be empty.", "Propagate it over the whole range.")
     return out
+
+
+def _key(**what) -> str:
+    """Identity of a part of an export. The same key means the files of the last export are still right."""
+    from studio.storage.files import stable_hash
+    return stable_hash(what)
+
+
+def _keep(old: dict | None, key: str, target: Path, tmp: Path, folder: str, pattern: str = "*") -> bool:
+    """Take the files of the last export over when nothing they depend on has changed. The footage of an open Blender could not be replaced anyway."""
+    if not old or old.get("made") != key:
+        return False
+    files = [f for f in (target / folder).glob(pattern) if f.is_file()]
+    if not files:
+        return False
+    try:
+        (tmp / folder).mkdir(parents=True, exist_ok=True)
+        for f in files:
+            os.link(f, tmp / folder / f.name)
+    except OSError:  # no links on this disk
+        shutil.rmtree(tmp / folder, ignore_errors=True)
+        return False
+    return True
 
 
 def _encode_plate(info, pts, first, last, k: Intrinsics, mode: str, out: Path, ctx: JobContext) -> dict:
@@ -298,21 +323,27 @@ def export_scene(project: Project, target: Path, ctx: JobContext | None = None) 
             else:
                 if mode in ("auto", "source"):
                     mode = "prores" if "10" in (info.get("pix_fmt") or "") or "12" in (info.get("pix_fmt") or "") else "h264"
-                with ctx.stage("Writing footage"):
-                    kk = k if undist else pin
-                    man["plate"] = _encode_plate(info, pts, first, last, kk, mode, tmp / "plate", ctx) | {"undistorted": True}
+                kk = k if undist else pin
+                made = _key(source=info["fingerprint"]["value"], range=[first, last, start], mode=mode, lens=kk.to_dict())
+                last_plate = (old or {}).get("plate")
+                if _keep(last_plate, made, target, tmp, "plate"):
+                    man["plate"] = last_plate
+                    mode = "kept"
+                with ctx.stage("Writing footage") if mode != "kept" else contextlib.nullcontext():
+                    if mode != "kept":
+                        man["plate"] = _encode_plate(info, pts, first, last, kk, mode, tmp / "plate", ctx) | {"undistorted": True, "made": made}
                     if mode == "png":
                         for f in sorted((tmp / "plate").glob("*.png"), reverse=exp(0) > 0):
                             f.rename(f.with_name(f"{exp(int(f.stem)):06d}.png"))
         if "masks" in inc or "occluders" in inc:
-            _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, align, scale, undist, ctx)
+            _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, align, scale, undist, ctx, old=(target, old))
         if "depth" in inc and project.data["depth"].get("active"):
-            _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undist, ctx)
+            _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undist, ctx, (target, old))
         if "model" in inc and project.data.get("model", {}).get("active"):
             _export_model(project, tmp, man, align, ctx)
         _write_moves(project, solve, tmp, man, first, last, exp, align)
         write_json(tmp / exchange.MANIFEST_NAME, man)
-        write_json(tmp / exchange.LINK_NAME, {"project": str(project.root)})
+        write_json(tmp / exchange.LINK_NAME, _link(project, info))
         bad = exchange.validate(man, str(tmp))
         if bad:
             raise StudioError("export_invalid", "The export did not pass its own validation.", "Please report this.", {"problems": bad})
@@ -344,25 +375,45 @@ def _write_reference(path: Path, solve: Solve, info: dict, pin: Intrinsics, alig
     np.savez(path, frame=np.concatenate(ff), xyz=np.concatenate(xx), uv=np.concatenate(uu))
 
 
-def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, align, scale, undist, ctx, only: set | None = None) -> None:
+def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, align, scale, undist, ctx, only: set | None = None, old: tuple | None = None) -> None:
     from studio.motion.move import load, moves
     layers = [x for x in project.layers() if x.occluder and MaskFiles(project, x.id).frames() and (only is None or x.id in only)]
     moving = {d["layer"]["id"]: load(project, d, align) for d in moves(project, solve.meta["id"])}
     scene = _model_surface(project, align) if any(x.id not in moving for x in layers) else None
     order = {x.id: i for i, x in enumerate(project.layers())}
+    model = None
+    if any(x.exclude_from_tracking for x in layers) and (rel := (project.data.get("model") or {}).get("active")) and (project.path(rel) / "objects.json").exists():
+        from studio.scene.build import load as load_model
+        model = load_model(project.path(rel), align)
+        model = model if model[1]["solve"] == solve.meta["id"] else None
     for x in layers:
         files = MaskFiles(project, x.id)
         path = moving.get(x.id)
         idx = layer_points(solve, files, x, info) if path is None else np.zeros(0, int)
         own = on_surface(solve, files, x, info, scene[0]) if scene and path is None else np.zeros(0, bool)
         if "masks" in inc:
-            _export_masks(project, solve, info, pts, tmp, x, files, first, last, exp, undist, ctx)
+            look = {k: v for k, v in x.__dict__.items() if k in ("feather", "expand", "refine_edges", "invert")}
+            made = _key(files=files.signature(), look=look, range=[first, last, exp(first)], lens=solve.k.to_dict() if undist else None)
+            before = next((m for m in ((old[1] or {}).get("masks") or []) if m["id"] == x.id), None) if old else None
+            if not (before and _keep(before, made, old[0], tmp, f"masks/{x.id}", "[0-9]*.png")):
+                _export_masks(project, solve, info, pts, tmp, x, files, first, last, exp, undist, ctx)
             entry = {"id": x.id, "name": x.name, "pattern": f"masks/{x.id}/{{frame:06d}}.png", "order": order[x.id],
-                     "color": x.color, "depth_mode": "front", "model": x.engine}
+                     "color": x.color, "depth_mode": "front", "model": x.engine, "made": made}
             if path is not None and x.depth_mode == "auto":
                 entry.update(_moving_distance(solve, info, path, align, tmp, x, first, last, exp, scale, ctx))
-            dist = layer_distance(solve, idx, x) if path is None or x.depth_mode != "auto" else None
-            if dist is None and x.depth_mode == "auto" and own.sum() >= 20:
+            who = None
+            if path is None and x.exclude_from_tracking and not x.invert:
+                who = _standing(project, solve, info, align, files, model)
+            if who is not None:
+                np.savez(tmp / f"data/solid_{x.id}.npz", frames=np.array([exp(int(f)) for f in who["frames"]]), middle=who["middle"], half=who["half"], turn=who["turn"], foot=who["foot"])
+                entry["solid"] = f"data/solid_{x.id}.npz"
+                if x.depth_mode == "auto":
+                    from studio.motion.person import solver_distance
+                    z = solver_distance(who, solve, align)
+                    np.save(tmp / f"data/distance_{x.id}.npy", (z[first - int(solve.frames[0]):last - int(solve.frames[0]) + 1] * scale).astype(np.float32))
+                    entry.update(depth_mode="distance", distance_file=f"data/distance_{x.id}.npy", distance_source="feet", distance_points=len(who["frames"]))
+            dist = layer_distance(solve, idx, x) if (path is None and who is None) or x.depth_mode != "auto" else None
+            if dist is None and who is None and x.depth_mode == "auto" and own.sum() >= 20:
                 dist = layer_distance(solve, idx, x, scene[0][own])
             if dist:
                 v = dist["distance"][first - int(solve.frames[0]):last - int(solve.frames[0]) + 1] * scale
@@ -373,7 +424,7 @@ def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, a
                     p, gap = (scene[0][own], scene[2]) if own.sum() >= 200 else (solve.xyz[idx], 0.0)
                     if len(p) >= 40:
                         entry["distance_map"] = _export_distance(solve, info, lambda f, p=p: p, gap, dist["distance"], tmp, x, first, last, exp, scale, ctx)
-            elif x.depth_mode == "auto" and path is None:
+            elif x.depth_mode == "auto" and path is None and who is None:
                 ctx.warn(f"no_distance_{x.id}", f"“{x.name}” has too few solved points to know its distance.",
                          "It will cover every 3D object in Blender. Set its distance there or in Masking.")
             man["masks"].append(entry)
@@ -397,12 +448,19 @@ def _export_layers(project, solve, info, pts, tmp, man, inc, first, last, exp, a
     man["masks"].sort(key=lambda m: m["order"])
 
 
+def _standing(project, solve, info, align, files, model) -> dict | None:
+    from studio.motion.locate import ground_of
+    from studio.motion.person import stand
+    fr = np.array([f for f in files.frames() if solve.frames[0] <= f <= solve.frames[-1]])
+    return stand(info, solve, align, fr, files.read, ground_of(solve, align, model, bool(project.data["scene"].get("floor", False)))) if len(fr) else None
+
+
 def _export_masks(project, solve, info, pts, tmp, x, files, first, last, exp, undist, ctx) -> None:
     w = info["width"]
     mw, mh = mask_size(info)
     with ctx.stage(f"Exporting mask “{x.name}”"):
         d = tmp / "masks" / x.id
-        d.mkdir(parents=True)
+        d.mkdir(parents=True, exist_ok=True)
         maps = solve.k.undistort_map(mw, mh) if undist else None
         done = [0]
 
@@ -482,7 +540,7 @@ def _export_distance(solve, info, points_at, spacing, usual, tmp, x, first, last
     return {"pattern": f"masks/{x.id}/distance/{{frame:06d}}.exr", "width": w, "height": h}
 
 
-def _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undist, ctx) -> None:
+def _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undist, ctx, old: tuple = (None, None)) -> None:
     folder = project.path(project.data["depth"]["active"])
     meta = read_json(folder / "depth.json")
     if meta is None or not (folder / "align.npz").exists():
@@ -503,7 +561,9 @@ def _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undis
     far = 50 * _typical(solve, 1.0)
     mw, mh = mask_size(info)
     maps = solve.k.undistort_map(mw, mh) if undist else None
-    (tmp / "depth").mkdir()
+    made = _key(fit=(folder / "align.npz").stat().st_mtime_ns, folder=folder.name, scale=scale, range=[first, last, exp(first)], lens=solve.k.to_dict() if undist else None)
+    kept = _keep((old[1] or {}).get("depth"), made, old[0], tmp, "depth")
+    (tmp / "depth").mkdir(exist_ok=True)
     with ctx.stage("Exporting depth"):
         def one(f):
             pred = np.load(folder / "pred" / f"{f:06d}.npy")
@@ -515,11 +575,11 @@ def _export_depth(project, solve, info, tmp, man, first, last, exp, scale, undis
             write_exr(tmp / "depth" / f"{exp(f):06d}.exr", {"Y": np.minimum(z, 60000)}, half=True)
 
         with ThreadPoolExecutor(8) as ex:
-            for n, _ in enumerate(ex.map(one, range(first, last + 1)), 1):
+            for n, _ in enumerate(ex.map(one, [] if kept else range(first, last + 1)), 1):
                 ctx.check()
                 ctx.progress(n / (last - first + 1), f"Frame {first + n - 1}")
     e = al["error"][np.isfinite(al["error"])]
-    man["depth"] = {"pattern": "depth/{frame:06d}.exr", "channel": "Y", "width": mw, "height": mh, "units": "scene",
+    man["depth"] = {"made": made, "pattern": "depth/{frame:06d}.exr", "channel": "Y", "width": mw, "height": mh, "units": "scene",
                     "source": "monocular estimate scaled to the camera solve", "median_relative_error": float(np.median(e)) if len(e) else None,
                     "far": float(min(far * scale, 60000))}
     man["models"].append({"id": meta["model"], "use": "depth"})
@@ -580,6 +640,16 @@ def _object_colors(project, solve, world: np.ndarray, align) -> np.ndarray | Non
     return np.array([table.get(k, (150, 150, 155)) for k in names], np.uint8).reshape(-1, 3)
 
 
+def _link(project: Project, info: dict) -> dict:
+    """What only this computer needs to know: the project, the video with its sound, and the other shots of the same video."""
+    from studio.jobs.shots import all_of
+    others = []
+    for d in all_of(project):
+        q = project if d == project.root else Project.open(d)
+        others.append({"name": q.name, "path": str(Path(q.data["export"].get("target") or q.path("exports", "blender")) / exchange.MANIFEST_NAME)})
+    return {"project": str(project.root), "video": info["path"] if info["kind"] == "video" else None, "shots": others if len(others) > 1 else []}
+
+
 def _write_moves(project, solve, tmp, man, first, last, exp, align) -> None:
     """Everything that moves by itself: where it is on every exported frame, and its shape."""
     from studio.motion.move import load, moves
@@ -599,8 +669,8 @@ def _write_moves(project, solve, tmp, man, first, last, exp, align) -> None:
                              "error_px": d["facts"]["error_px"], "on_ground": d["facts"]["mode"] == "ground", "size_unsure": d["facts"]["size_unsure"]})
 
 
-def export_moves(project: Project, target: Path, ctx: JobContext) -> dict:
-    """Bring an existing export up to date with the moving things of the project, without writing the footage again."""
+def export_moves(project: Project, target: Path, ctx: JobContext, layers: set | None = None) -> dict:
+    """Bring an existing export up to date with the moving things and these mask layers, without writing the footage again."""
     man = read_json(Path(target) / exchange.MANIFEST_NAME)
     if not man or man.get("schema") != exchange.SCHEMA or man["project"]["id"] != project.data["id"]:
         raise StudioError("not_exported", "The export does not belong to this project.", "Export the project in the studio again.")
@@ -622,16 +692,16 @@ def export_moves(project: Project, target: Path, ctx: JobContext) -> dict:
     try:
         ids = {d["layer"]["id"] for d in moves(project, solve.meta["id"])}
         ready = {m["id"] for m in man["masks"] if m.get("distance_source") == "movement"}
-        new = {d["layer"]["id"] for d in moves(project, solve.meta["id"]) if d["layer"]["id"] not in ready or d["created"] > man["generator"]["exported"]}
+        new = {d["layer"]["id"] for d in moves(project, solve.meta["id"]) if d["layer"]["id"] not in ready or d["created"] > man["generator"]["exported"]} | (layers or set())
         man["masks"] = [m for m in man["masks"] if m["id"] not in new]
-        man["occluders"] = [m for m in man["occluders"] if m["id"] not in ids]
+        man["occluders"] = [m for m in man["occluders"] if m["id"] not in ids | new]
         _export_layers(project, solve, info, pts, tmp, man, {"masks"}, first, last, exp, align, decompose_similarity(align)[0], man["distortion"]["removed_from_plate"], ctx, new)
         _write_moves(project, solve, tmp, man, first, last, exp, align)
         if man.get("model") and project.data.get("model", {}).get("active"):
             _export_model(project, tmp, man, align, ctx)
         man["generator"] = {**man["generator"], "version": __version__, "exported": time.time()}
         write_json(tmp / exchange.MANIFEST_NAME, man)
-        write_json(tmp / exchange.LINK_NAME, {"project": str(project.root)})
+        write_json(tmp / exchange.LINK_NAME, _link(project, info))
         _publish(tmp, target, whole=False)
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -678,6 +748,8 @@ def _publish(tmp: Path, target: Path, whole: bool = True) -> None:
                 if f.is_file() and re.fullmatch(r"\d{6}\.(png|exr)", f.name) and f.relative_to(target) not in new:
                     f.unlink()
         for rel in sorted(new, key=lambda r: r.name == exchange.MANIFEST_NAME):
+            if (target / rel).exists() and (tmp / rel).stat().st_nlink > 1 and (target / rel).samefile(tmp / rel):
+                continue  # taken over from the last export
             (target / rel).parent.mkdir(parents=True, exist_ok=True)
             (tmp / rel).replace(target / rel)
     except PermissionError as e:

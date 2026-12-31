@@ -58,7 +58,8 @@ def adopt_layers(p: Project) -> bool:
         if d["layer"]["id"] not in have and MaskFiles(p, d["layer"]["id"]).frames() and not d.get("layer_removed"):
             p.put_layer(MaskLayer.from_dict(d["layer"]))
             new = True
-    return new
+    from studio.jobs.remote import adopt_cut_outs
+    return adopt_cut_outs(p) or new
 
 
 def load(p: Project, d: dict, alignment: np.ndarray) -> dict:

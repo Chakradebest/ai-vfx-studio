@@ -71,6 +71,8 @@ DEFAULTS = {
     "depth": {"model": "depth-anything-v2-small", "active": None},
     "export": {"frame_start": 1, "plate": "auto", "include": ["camera", "points", "plate", "masks", "depth", "occluders", "model"]},
     "model": {"active": None},
+    "shot": None,  # number of the shot, when this is one of several of a video, see jobs/shots.py
+    "dropped_layers": [],  # deleted in the window; Blender must not bring them back
     "corrections": [],  # [{"frame", "box": [x0, y0, x1, y1] in 0..1, "kind": a name or null to look again}]
 }
 

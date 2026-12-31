@@ -731,7 +731,15 @@ class Window(QMainWindow):
                                 "ONNX Runtime (MIT), NVIDIA Warp (Apache-2.0), Qt for Python (LGPL-3.0), FFmpeg (GPL), OpenEXR (BSD), Lucide icons (ISC).\n"
                                 "Models: EdgeTAM, SAM 2.1, Depth Anything V2 and 3 Small (Apache-2.0), UPerNet ConvNeXt (MIT).\n\nFull notices are in THIRD_PARTY_NOTICES.md.")
 
+    def changeEvent(self, e) -> None:
+        super().changeEvent(e)
+        from PySide6.QtCore import QEvent
+        if e.type() == QEvent.ActivationChange and self.isActiveWindow() and hasattr(self, "notices"):
+            self.st.look_for_moves()
+
     def closeEvent(self, e) -> None:
+        if self.st.project:
+            self.st._claim(None)
         if self.st.busy and QMessageBox.question(self, "Quit", "A job is running. Finished frames are kept and it can continue later. Quit now?") != QMessageBox.Yes:
             e.ignore()
             return

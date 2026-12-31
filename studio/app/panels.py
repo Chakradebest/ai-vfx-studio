@@ -149,6 +149,13 @@ class MediaPanel(Panel):
         self.replace = button("Replace footage", win.import_dialog, icon="film", tip="Import other footage into this project")
         self.relink = button("Relink footage", win.relink, icon="link", tip="Choose the new location of the same file")
         self.add(row(self.replace, self.relink, None))
+        self.shots_box = self.section("Shots")
+        self.shots = QListWidget()
+        self.shots.setMaximumHeight(120)
+        self.shots.itemDoubleClicked.connect(lambda i: win.open_project(Path(i.data(Qt.UserRole))))
+        self.b_shots = button("Track every shot", lambda: st.run("track_shots", {}), "primary", "film", tip="Match the camera of every shot of this video separately")
+        self.shots_note = label("", "hint", wrap=True)
+        self.add(self.shots, row(self.b_shots, None), self.shots_note)
         self.section("Proxy", False)
         self.proxy = label("", "hint", wrap=True)
         self.size = combo([("960", "960 px"), ("1280", "1280 px"), ("1920", "1920 px")], lambda v: None, "1280")
@@ -193,8 +200,30 @@ class MediaPanel(Panel):
         self.drop.setVisible(bool(px))
         self.proxy.setText(f"{px['width']} × {px['height']}, used for playback. Tracking and export always use the original." if px else
                            "A proxy makes scrubbing 4K and high frame rate footage smooth. Tracking and export always use the original.")
+        self._shots(p, ok and not busy)
         a, b = p.frame_range
         self.range.setText(f"Frames {a} to {b}, {b - a + 1:,} in total")
+
+    def _shots(self, p, free: bool) -> None:
+        from studio.jobs.shots import all_of, cuts_of
+        from studio.storage.project import Project
+        every = all_of(p)
+        n = len(cuts_of(p)) if len(every) == 1 and not p.data.get("shot") else 0
+        self.shots_box.setVisible(len(every) > 1 or n > 1)
+        self.shots.setVisible(len(every) > 1)
+        self.b_shots.setVisible(n > 1)
+        self.b_shots.setEnabled(free)
+        self.shots_note.setText("Double-click a shot to open it. What you do in one shot stays out of the others." if len(every) > 1 else
+                                f"This video has {n} shots. Each needs a camera of its own.")
+        self.shots.clear()
+        for i, d in enumerate(every, 1) if len(every) > 1 else []:
+            q = Project.open(d)
+            a, b = q.frame_range
+            it = QListWidgetItem(theme.icon("check" if q.data["active_solve"] else "circle-alert", "good" if q.data["active_solve"] else "warn"), f"Shot {i}, frames {a} to {b}")
+            it.setData(Qt.UserRole, str(d))
+            self.shots.addItem(it)
+            if d == p.root:
+                self.shots.setCurrentItem(it)
 
     def _remove(self) -> None:
         px = self.st.project.media.get("proxy")
@@ -1101,6 +1130,7 @@ class MaskPanel(Panel):
                 if d["layer"]["id"] == x.id:
                     remove(self.st.project, d["id"])
                     self.st.modelChanged.emit()
+            self.st.project.data["dropped_layers"] = [*self.st.project.data["dropped_layers"], x.id]
             self.st.project.data["layers"] = [q for q in self.st.project.data["layers"] if q["id"] != x.id]
             self.st.layer_id = next((q["id"] for q in self.st.project.data["layers"]), None)
             self.st.save()

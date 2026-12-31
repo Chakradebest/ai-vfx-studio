@@ -22,7 +22,7 @@ from studio.tracking.store import TrackStore
 JOB_TITLES = {"import_media": "Importing footage", "make_proxy": "Making proxy", "track": "Tracking", "solve": "Track and solve",
               "track_point": "Tracking point", "mask_predict": "Selecting object", "mask_suggest": "Finding objects",
               "mask_propagate": "Propagating mask", "depth": "Estimating depth", "align_depth": "Aligning depth", "export": "Exporting",
-              "download_model": "Downloading model", "build_scene": "Building scene", "mask_object": "Outlining object", "track_move": "Following a moving thing", "correct_scene": "Correcting the scene",
+              "download_model": "Downloading model", "build_scene": "Building scene", "mask_object": "Outlining object", "track_move": "Following a moving thing", "track_shots": "Tracking every shot", "correct_scene": "Correcting the scene",
               "install_addon": "Installing the Blender add-on", "benchmark": "Benchmark", "auto": "Automatic setup"}
 
 
@@ -146,7 +146,21 @@ class Studio(QObject):
         self.worker.event.connect(self._event)
 
     # --- project -----------------------------------------------------------
+    def _claim(self, p: Project | None) -> None:
+        """Say that a window has this project open, so that Blender does not change it at the same time."""
+        import os
+        for q, on in ((self.project, False), (p, True)):
+            if q is not None:
+                try:
+                    if on:
+                        (q.root / ".open").write_text(str(os.getpid()))
+                    else:
+                        (q.root / ".open").unlink(missing_ok=True)
+                except OSError:  # a folder that cannot be written to
+                    pass
+
     def set_project(self, p: Project | None) -> None:
+        self._claim(p)
         self.project = p
         self.frame, self.tool, self.selected, self.preview, self.suggestions = 0, "none", set(), None, []
         self._undo, self._redo = [], []
@@ -435,6 +449,9 @@ class Studio(QObject):
             self.layersChanged.emit()
             for x in r["layers"]:
                 self.masksChanged.emit(x["id"])
+        if "shots" in r:
+            self.rangeChanged.emit()
+            self.projectChanged.emit()
         if "move" in r:
             self.layersChanged.emit()
         if ("model" in r and isinstance(r["model"], dict)) or "corrected" in r or "move" in r:

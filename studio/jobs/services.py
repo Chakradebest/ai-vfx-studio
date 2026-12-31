@@ -336,7 +336,7 @@ def build_scene(p: Project, q: dict, ctx: JobContext) -> dict:
     rel = f"cache/model/{uuid.uuid4().hex[:10]}"
     from studio.motion.move import moves
     r = build(info, pts, s, a, p.path(rel), q.get("preset", edition.QUALITY), ctx, p.data["depth"]["model"], q.get("views"),
-              movers=[MaskFiles(p, d["layer"]["id"]).read for d in moves(p)], flight=_flight(p, info))
+              movers=[MaskFiles(p, k).read for k in {*(d["layer"]["id"] for d in moves(p)), *(x.id for x in p.layers() if x.exclude_from_tracking and not x.invert)}], flight=_flight(p, info))
     if p.data["corrections"]:
         with ctx.stage("Applying your corrections"):
             for i, c in enumerate(p.data["corrections"]):
@@ -581,8 +581,13 @@ def auto(p: Project, q: dict, ctx: JobContext) -> dict:
     return out
 
 
+def track_shots(p: Project, q: dict, ctx: JobContext) -> dict:
+    from studio.jobs.shots import track_shots as run
+    return run(p, q, ctx)
+
+
 JOBS = {f.__name__: f for f in (import_media, make_proxy, track, solve, track_point, mask_predict, mask_suggest, mask_propagate,
-                                depth, align_depth, build_scene, mask_object, track_move, correct_scene, export, download_model, install_addon, benchmark, auto)}
+                                depth, align_depth, build_scene, mask_object, track_move, correct_scene, export, download_model, install_addon, benchmark, auto, track_shots)}
 
 
 def apply_result(p: Project, r: dict, save: bool = True) -> None:
@@ -613,6 +618,8 @@ def apply_result(p: Project, r: dict, save: bool = True) -> None:
         p.put_layer(x)
     if "depth" in r:
         d["depth"].update(active=r["depth"]["active"], model=r["depth"]["model"])
+    if "shots" in r:
+        d["range"] = r["shots"]["range"]
     if "corrected" in r:
         d["corrections"].append(r["corrected"]["correction"])
     if "move" in r:
