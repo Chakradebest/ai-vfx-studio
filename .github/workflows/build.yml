@@ -56,7 +56,14 @@ jobs:
             echo "VFX_STUDIO_BLENDER=$PWD/blender-5.0.1-linux-x64/blender" >> "$GITHUB_ENV"
           fi
       - run: uv run --no-sync python scripts/build_addon.py
-      - run: uv run --no-sync pytest -n 3 --dist loadfile --tb=short -ra --durations=12
+      - name: Tests
+        run: |
+          N=3
+          if [ "$RUNNER_OS" = Linux ]; then  # three at once needed more memory than this machine has
+            N=2
+            (while sleep 30; do echo "memory: $(free -m | awk '/Mem/ {print $3 " of " $2 " MB"}') $(ps -eo rss,args --sort=-rss | awk 'NR>1 && NR<5 {printf "| %d MB %s ", $1/1024, substr($0, 9, 90)}')"; done) &
+          fi
+          uv run --no-sync pytest -n $N --dist loadfile --tb=short -ra --durations=12 -v
 
   package:
     strategy:

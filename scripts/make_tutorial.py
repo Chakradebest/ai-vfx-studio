@@ -644,7 +644,7 @@ def join() -> None:
     film.sound("open")
     film.say("15. More tools", "All three are used in the next shot, together with a sign that was hung on the wall with one click.")
     hold(pic, 7.5)
-    film.say("15. More tools", "The person is real. The pins, the sign, the painted pillar, the ball and the broken floor are 3D.")
+    film.say("15. More tools", "The person is part of the footage. The pins, the sign, the painted pillar, the ball and the broken floor are 3D.")
     play("walker")
     film.say("15. More tools", "Once more. The pieces carry the real picture of the floor.")
     play("walker")

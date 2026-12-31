@@ -12,67 +12,103 @@
   "Start a project"
  ],
  [
-  28.73,
+  29.7,
   "Track the camera"
  ],
  [
-  48.87,
+  54.23,
   "When tracking is not good"
  ],
  [
-  62.37,
+  67.73,
+  "The scene page"
+ ],
+ [
+  71.93,
+  "Colors of the dots"
+ ],
+ [
+  76.9,
+  "Things that move"
+ ],
+ [
+  100.17,
   "Build the 3D scene"
  ],
  [
-  84.53,
+  120.83,
+  "Correct what was recognized wrongly"
+ ],
+ [
+  132.43,
   "The map"
  ],
  [
-  97.83,
+  145.73,
   "Mask what is in front"
  ],
  [
-  115.03,
+  162.57,
   "Correct a mask"
  ],
  [
-  125.53,
+  173.07,
   "Depth, when you need it"
  ],
  [
-  133.77,
+  180.83,
   "Export"
  ],
  [
-  142.93,
+  191.17,
   "Install the Blender add-on"
  ],
  [
-  148.33,
+  196.57,
   "Themes and settings"
  ],
  [
-  158.83,
+  207.07,
   "Import in Blender"
  ],
  [
-  170.63,
-  "Place your 3D object"
+  218.87,
+  "Everything from Blender"
  ],
  [
-  186.83,
+  227.37,
+  "Add objects with a click"
+ ],
+ [
+  235.17,
   "Masks in Blender"
  ],
  [
-  200.83,
-  "The scene in Blender"
+  240.17,
+  "Light and shadows"
  ],
  [
-  214.63,
+  251.97,
+  "Moving things and physics"
+ ],
+ [
+  268.77,
   "The result"
  ],
  [
-  226.7,
+  280.84,
+  "Walk around in the scene"
+ ],
+ [
+  291.44,
+  "People, breaking the ground, paint"
+ ],
+ [
+  305.74,
+  "Render the video"
+ ],
+ [
+  311.04,
   "Tips for filming"
  ]
 ]
