@@ -240,9 +240,8 @@ def clear(scene, forget=True):
             o.pop("vfxts_body", None)
             if rubble.KEY in o:
                 _forget_keys(o)
-    ground = next((o for o in scene.objects if str(o.get(importer.TAG, "")).endswith(":physics-ground")), None)
-    if ground and forget:
-        bpy.data.objects.remove(ground)
+    for o in [o for o in scene.objects if ":physics-ground" in str(o.get(importer.TAG, ""))]:
+        bpy.data.objects.remove(o)
     if forget:
         scene.frame_set(scene.frame_start)
 
@@ -333,7 +332,7 @@ def setup(context, man):
         g = tuple(pits[0].matrix_world.translation), tuple(pits[0].matrix_world.to_3x3() @ Vector((0, 0, 1)))
     if g:
         me = bpy.data.meshes.new("Ground for physics")
-        far = 200 * max(float((b - a).max()) for a, b in spots)
+        far = 60 * max(float((b - a).max()) for a, b in spots)
         thick = 0.01 * far  # half of it; the body is centered on its origin
         me.from_pydata([(x, y, z) for z in (-thick, thick) for x, y in ((-far, -far), (far, -far), (far, far), (-far, far))], [],
                        [(3, 2, 1, 0), (4, 5, 6, 7), (0, 1, 5, 4), (1, 2, 6, 5), (2, 3, 7, 6), (3, 0, 4, 7)])
@@ -344,17 +343,30 @@ def setup(context, man):
         at = Vector((mid[0], mid[1], at.z - (n.x * (mid[0] - at.x) + n.y * (mid[1] - at.y)) / n.z))
         if pits:
             at = Vector(pits[0].matrix_world.translation)  # exactly where it breaks
-            verts, faces = rubble.holed(at, n, far, pits)
-            old, ob.data = ob.data, bpy.data.meshes.new("Ground for physics")
-            bpy.data.meshes.remove(old)
-            ob.data.from_pydata(verts, [], faces)
-            ob.matrix_world = Matrix.LocRotScale(at, Vector((0, 0, 1)).rotation_difference(n), None)
+            place = Matrix.LocRotScale(at, Vector((0, 0, 1)).rotation_difference(n), None)
+            inv = place.inverted()
+            mids = [(np.array((inv @ p.matrix_world.translation)[:2]), p["vfxts_radius"]) for p in pits]
+            low = 4 * max(r for _, r in mids)
+            for k, (poly, plain) in enumerate(rubble.around(mids, far)):
+                c = np.mean(poly, 0)
+                part = bpy.data.meshes.new("Ground for physics")
+                m = len(poly)
+                part.from_pydata([(*(q - c), z) for z in (-low / 2, low / 2) for q in poly], [],
+                                 [tuple(range(m - 1, -1, -1)), tuple(range(m, 2 * m)), *[(i, (i + 1) % m, m + (i + 1) % m, m + i) for i in range(m)]])
+                o = importer._object(man, "physics-ground-part:%d" % k, "Ground for physics %d" % (k + 1), part, coll)
+                o.matrix_world = place @ Matrix.Translation((c[0], c[1], -low / 2))
+                o.hide_render, o.display_type = True, "BOUNDS"
+                o.hide_set(True)
+                _body(o, "PASSIVE", "BOX" if plain else "CONVEX_HULL", friction=1.0)
+            bpy.data.objects.remove(ob)
+            ob = None
         else:
             ob.matrix_world = Matrix.LocRotScale(at - n * thick, Vector((0, 0, 1)).rotation_difference(n), None)
-        ob.hide_render = True
-        ob.display_type = "BOUNDS"
-        ob.hide_set(True)
-        _body(ob, "PASSIVE", "MESH" if pits else "BOX", friction=1.0)
+        if ob:
+            ob.hide_render = True
+            ob.display_type = "BOUNDS"
+            ob.hide_set(True)
+            _body(ob, "PASSIVE", "BOX", friction=1.0)
     if broken:
         rubble.bodies(scene, _body)
     lo, hi = np.min([a for a, _ in spots], 0), np.max([b for _, b in spots], 0)

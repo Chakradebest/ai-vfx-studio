@@ -87,8 +87,15 @@ try:
     parts = [o for o in rubble.objects(sc) if o["vfxts_break"] == "piece"]
     sc.frame_set(19)
     hidden = all(o.hide_render for o in parts)
+    toward = Vector((cam.x - spot.x, cam.y - spot.y, 0)).normalized()
+    pin = put(spot + toward * 1.3 + Vector((0, 0, 0.21)), 0.11, "Pin")  # tall and thin, so it falls if the ground is not calm
+    pin.scale.z = 0.42 / 0.11
+    C.view_layer.update()
+    sc.frame_set(1)
     bpy.ops.vfxts.physics()
     sc.frame_set(19)
+    q = at(pin)
+    res["stands"] = [float(q[2, 2] / np.linalg.norm(q[:3, 2])), float(np.linalg.norm(q[:2, 3] - np.array(spot + toward * 1.3)[:2]))]
     p0 = np.array([at(o)[:3, 3] for o in parts])
     sc.frame_set(45)
     p1 = np.array([at(o)[:3, 3] for o in parts])
@@ -96,6 +103,8 @@ try:
     uv = np.concatenate([[tuple(q.uv) for q in o.data.uv_layers["Footage"].data] for o in parts])
     res["break"] = {"pieces": len(parts), "hidden": hidden, "shown": not any(o.hide_render for o in parts), "moved": float(np.linalg.norm(p1 - p0, axis=1).max()), "ball": float(at(ball)[2, 3]), "deepest": float(p1[:, 2].min()),
                     "uv": [float(uv.min()), float(uv.max())]}
+    bpy.ops.vfxts.no_physics()
+    bpy.data.objects.remove(pin)
     ident = parts[0]["vfxts_break_id"]
     bpy.ops.vfxts.unbreak(ident=ident)
     res["whole"] = len(rubble.objects(sc)) == 0 and not any(m.type == "MASK" for o in model.objects(sc) for m in o.modifiers)

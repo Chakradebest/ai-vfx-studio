@@ -7,7 +7,6 @@ import bpy
 import numpy as np
 from bpy_extras.object_utils import world_to_camera_view
 from mathutils import Matrix, Vector
-from mathutils.geometry import delaunay_2d_cdt
 
 from . import importer, model
 
@@ -370,25 +369,47 @@ def remove(scene, ident):
         bpy.data.collections.remove(c)
 
 
-def holed(at, normal, far, pits):
-    """The physical ground with holes where pits are, as vertices and faces in the space of the ground (z up)."""
-    inv = Matrix.LocRotScale(at, Vector((0, 0, 1)).rotation_difference(normal), None).inverted()
-    verts, loops = [Vector((-far, -far)), Vector((far, -far)), Vector((far, far)), Vector((-far, far))], [[0, 1, 2, 3]]
-    mids = []
-    for p in pits:
-        c, r = inv @ p.matrix_world.translation, p["vfxts_radius"]
-        k = len(verts)
-        verts += [Vector((c.x + r * math.cos(e), c.y + r * math.sin(e))) for e in np.linspace(0, 2 * np.pi, 22, endpoint=False)]
-        loops.append(list(range(k, k + 22)))
-        mids.append((np.array([c.x, c.y]), r))
-    edges = [(q[i], q[(i + 1) % len(q)]) for q in loops for i in range(len(q))]
-    out, _, faces, *_ = delaunay_2d_cdt(verts, edges, [], 0, 1e-6)
-    keep = []
-    for f in faces:
-        m = np.mean([out[i] for i in f], axis=0)
-        if all(np.linalg.norm(m - c) > 0.98 * r for c, r in mids):
-            keep.append(tuple(f))
-    return [(v.x, v.y, 0.0) for v in out], keep
+def _cut(poly, n, d):
+    """The part of a convex polygon where n . p <= d."""
+    side = [float(p @ n) - d for p in poly]
+    out = []
+    for a, b, x, y in zip(poly, poly[1:] + poly[:1], side, side[1:] + side[:1]):
+        if x <= 0:
+            out.append(a)
+        if x * y < 0:
+            out.append(a + (b - a) * x / (x - y))
+    return out
+
+
+def around(mids, far):
+    """The ground around pits as simple solids, because things stand still only on those. mids are (center, radius) in the plane of the ground.
+
+    Gives (corners, plain): plain rectangles everywhere, and small pieces only next to a pit. Long thin pieces would make things on them jump.
+    """
+    lines = [sorted({-far, far, *[float(c[k] + s * 1.25 * r) for c, r in mids for s in (-1, 1)]}) for k in (0, 1)]
+    out = []
+    for x0, x1 in zip(lines[0], lines[0][1:]):
+        for y0, y1 in zip(lines[1], lines[1][1:]):
+            cell = [np.array(p, float) for p in ((x0, y0), (x1, y0), (x1, y1), (x0, y1))]
+            m = np.array([(x0 + x1) / 2, (y0 + y1) / 2])
+            if not any(np.abs(m - c).max() < 1.25 * r for c, r in mids):
+                out.append((cell, True))
+                continue
+            for i, (c, r) in enumerate(mids):
+                mine = cell
+                for k, (o, _) in enumerate(mids):
+                    if k != i:
+                        n = o - c
+                        mine = _cut(mine, n, float((o + c) / 2 @ n))
+                edge = np.linspace(0, 2 * np.pi, 23)
+                for a, b in zip(edge[:-1], edge[1:]):
+                    p, q = c + r * np.array([np.cos(a), np.sin(a)]), c + r * np.array([np.cos(b), np.sin(b)])
+                    left, right = np.array([np.sin(a), -np.cos(a)]), np.array([-np.sin(b), np.cos(b)])
+                    inner = -(p + q - 2 * c)
+                    piece = _cut(_cut(_cut(mine, left, float(left @ c)), right, float(right @ c)), inner, float(inner @ p))
+                    if len(piece) >= 3:
+                        out.append((piece, False))
+    return out
 
 
 def bodies(scene, body):

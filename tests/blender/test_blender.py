@@ -255,6 +255,7 @@ def test_real_and_added_things_live_in_one_world(moving, exe, tmp_path):
     assert r["back"] < 1e-4 and all(r["cleared"]), "without physics everything is where it was put"
     b = r["break"]
     assert b["pieces"] > 25 and b["hidden"] and b["shown"] and b["moved"] > 0.05 and b["deepest"] < -0.05 and -0.2 < b["ball"] < 0.6, b
+    assert r["stands"][0] > 0.99 and r["stands"][1] < 0.02, r["stands"]
     assert r["whole"]
     assert r["sign"][1] < 0.05 and r["sign"][2] > 0, "a sign hangs upright on the wall and faces the camera"
     assert all(r["paint"]) and r["hdri"] > 10000 and r["cloudy"]
