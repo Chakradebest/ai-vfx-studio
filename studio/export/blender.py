@@ -6,10 +6,12 @@ import os
 import re
 import shutil
 import sys
+import zipfile
 from pathlib import Path
 
 from studio.core.errors import StudioError
 from studio.media.ffmpeg import run
+from studio.storage.files import write_atomic
 
 OLDEST = (4, 2)
 
@@ -55,6 +57,49 @@ def find() -> list[tuple[tuple[int, int], Path]]:
     """Usable Blender programs, newest first."""
     found = [(v, p) for p in candidates() if (v := version(p)) and v >= OLDEST]
     return sorted(found, key=lambda x: x[0], reverse=True)
+
+
+def _number(toml: str) -> tuple[int, ...]:
+    m = re.search(r'^version\s*=\s*"(\d+(?:\.\d+)*)', toml, re.M)
+    return tuple(int(x) for x in m[1].split(".")) if m else ()
+
+
+def settings_folders() -> list[Path]:
+    """Where Blender keeps the add-ons of this user, one folder per version."""
+    home = Path.home()
+    root = {"win32": Path(os.environ.get("APPDATA", home / "AppData/Roaming")) / "Blender Foundation/Blender", "darwin": home / "Library/Application Support/Blender"}.get(
+        sys.platform, Path(os.environ.get("XDG_CONFIG_HOME", home / ".config")) / "blender")
+    return sorted(root.glob("[0-9]*.[0-9]*"))
+
+
+def update_addon(folders: list[Path] | None = None) -> str | None:
+    """Bring an installed add-on up to date, so that Blender never works with an older one than the studio. Only where it was installed before.
+
+    Returns the new version when something was changed.
+    """
+    z = addon_zip()
+    if z is None:
+        return None
+    with zipfile.ZipFile(z) as f:
+        files = {n: f.read(n) for n in f.namelist() if re.fullmatch(r"[A-Za-z0-9_]+\.(py|toml)", n)}
+    new = _number(files["blender_manifest.toml"].decode())
+    changed = False
+    for d in settings_folders() if folders is None else folders:
+        have = d / "extensions/user_default/vfx_tracking_studio"
+        try:
+            old = _number((have / "blender_manifest.toml").read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        if not old or old >= new:
+            continue
+        for n, data in sorted(files.items(), key=lambda q: q[0].endswith(".toml")):  # the version number last, so that a stopped update is repeated
+            write_atomic(have / n, data)
+        for f in have.glob("*.py"):
+            if f.name not in files:
+                f.unlink()
+        shutil.rmtree(have / "__pycache__", ignore_errors=True)
+        changed = True
+    return ".".join(map(str, new)) if changed else None
 
 
 def install_addon(exe: Path) -> str:

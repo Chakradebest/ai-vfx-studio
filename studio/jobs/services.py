@@ -464,7 +464,8 @@ def _called(p: Project, layer_id: str, frame: int) -> str:
 
 def track_move(p: Project, q: dict, ctx: JobContext) -> dict:
     """Find how a thing in the footage moves through the scene: a mask layer, or whatever is in a box or under clicks on one frame."""
-    from studio.motion import move
+    from studio.media.stream import FrameStream
+    from studio.motion import close, move
     from studio.segmentation.propagate import propagate
     info, pts = load_media(p)
     s, a = _scene(p)
@@ -480,7 +481,13 @@ def track_move(p: Project, q: dict, ctx: JobContext) -> dict:
         with ctx.stage("Selecting object"):
             eng, rgb = engine_for(q.get("engine", "auto")), _frame_rgb(p, f)
             m = eng.grab(rgb, q["box"]) if q.get("box") and hasattr(eng, "grab") else eng.predict(rgb, q.get("points", []), q.get("box"))
-            if not m.any():
+            full = None
+            if q.get("box") and hasattr(eng, "grab") and max(q["box"][2] - q["box"][0], q["box"][3] - q["box"][1]) < 1.6 * close.SMALL:
+                big = next(iter(FrameStream(info, pts, f, f, 1, (info["width"], info["height"]), "rgb24", queue_size=1)))[1]
+                full = close.outline(eng, big, q["box"])
+                m = cv2.resize(full, mask_size(info), interpolation=cv2.INTER_AREA)
+                full = full if close.is_small(full) else None
+            if not (m > 127).any():
                 raise StudioError("nothing_selected", "Nothing was selected there.", "Draw the box a little larger around the object.")
         for x in p.layers():  # it has a mask already
             old = MaskFiles(p, x.id).read(f) if x.id != layer.id and not x.invert else None
@@ -492,8 +499,14 @@ def track_move(p: Project, q: dict, ctx: JobContext) -> dict:
             MaskFiles(p, layer.id).write(f, m, key=True)
     files = MaskFiles(p, layer.id)
     lo, hi = p.frame_range
+    if not q.get("layer") and full is not None:
+        close.follow_close(eng, info, pts, files, f, full, lo, hi, ctx)
+        layer.engine, layer.keyframes = eng.id, files.keys()
+        p.put_layer(layer)
+        if len(files.frames()) < 10:
+            raise StudioError("too_short", "The object was lost after a few frames.", "Draw the box on a frame where it is larger and fully visible.")
     have = [f for f in files.frames() if lo <= f <= hi]
-    if len(have) < hi - lo + 1 and not (q.get("layer") and len(have) > 10):
+    if len(have) < hi - lo + 1 and len(have) <= 10:
         propagate(p, layer.id, info, pts, lo, hi, q.get("engine", "auto"), None, ctx, until_gone=20)
         layer = p.layer(layer.id)
     name = q.get("name") or (layer.name if q.get("layer") else _called(p, layer.id, files.keys()[0]))

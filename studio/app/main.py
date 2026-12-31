@@ -469,6 +469,7 @@ class Window(QMainWindow):
         self.stage.empty.raise_()
 
     def _project(self) -> None:
+        self._check_export()
         p = self.st.project
         self.setWindowTitle(f"{p.name} – {NAME}" if p else NAME)
         for k, b in self.rail.items():
@@ -477,6 +478,19 @@ class Window(QMainWindow):
         self._empty()
 
     # --- projects ----------------------------------------------------------
+    def _check_export(self) -> None:
+        """An export keeps the masks of the version that made it. Blender would go on showing the old ones."""
+        from studio.schemas.exchange import MANIFEST_NAME
+        from studio.storage.files import read_json
+        p = self.st.project
+        try:
+            man = read_json(Path(p.data["export"].get("target") or p.path("exports", "blender")) / MANIFEST_NAME) if p else None
+            old = man and tuple(int(x) for x in str(man["generator"]["version"]).split(".")[:2]) < tuple(int(x) for x in __version__.split(".")[:2])
+        except (OSError, ValueError, KeyError, TypeError):
+            return
+        if old:
+            self.st.notice.emit("warning", "The Blender export of this project was made by an older version.", "Press Export once more, then Update imported assets in Blender. Masks, light and moving things need it.")
+
     def _filter(self) -> str:
         return "Video and images (" + " ".join(f"*{e}" for e in sorted(VIDEO_EXT | IMAGE_EXT)) + ");;All files (*)"
 
@@ -776,8 +790,11 @@ def main() -> int:
     w.show()
     _title_bar(w)
     from studio.jobs.once import remember_program
+    from studio.export.blender import update_addon
     try:
         remember_program()
+        if v := update_addon():
+            w.st.notice.emit("info", f"The add-on in Blender was updated to {v}.", "If Blender is open, restart it.")
     except OSError as e:
         log.warning("%s", e)
     args = [a for a in sys.argv[1:] if not a.startswith("-")]

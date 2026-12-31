@@ -1,4 +1,4 @@
-; Inno Setup script: iscc /DVersion=0.2.1 [/DLight] packaging\windows.iss
+; Inno Setup script: iscc /DVersion=0.3.0 [/DLight] packaging\windows.iss
 ; Installs for the current user, so no administrator rights are needed.
 #ifndef Version
   #error Pass the version with /DVersion=
