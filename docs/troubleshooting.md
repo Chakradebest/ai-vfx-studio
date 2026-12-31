@@ -26,6 +26,6 @@
 | "has too few solved points to know its distance" | The object is plain or moving. Set its distance by hand |
 | Mask loses the object | Go to that frame, correct it with click or brush, approve it, propagate again |
 | GPU memory runs out | Close other GPU programs or use the *Preview* quality for depth |
-| Colors differ in Blender | Leave *Keep footage colors* on; it sets the view transform to Standard |
+| Colors differ in Blender | Leave *Keep footage colors* on, under *Cut out > Mask settings*; it sets the view transform to Standard |
 | Export says a file is in use | Blender still has the scene open. Close it or export to a new folder |
 | Anything else | `worker.log` and `app.log` in `.ai-vfx-studio` in your home folder |

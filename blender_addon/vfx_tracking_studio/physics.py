@@ -163,7 +163,10 @@ def _core(ob, soft):
                 for h in some:
                     h[0].free()
     volume = max(sum(h[1] for h in made), 1e-9)
-    mid = sum(h[1] * h[2] for h in made) / volume
+    # Shades and seats are mostly hollow and feet are heavy, or a lamp would not stand. So a part counts up to four times as much at the foot as at the top.
+    low, tall = float(p[:, 2].min()), max(float(np.ptp(p[:, 2])), 1e-9)
+    weigh = [h[1] * (1 + 3 * (1 - (h[2][2] - low) / tall) ** 2) + 1e-12 for h in made]
+    mid = sum(w * h[2] for w, h in zip(weigh, made)) / sum(weigh)
     _drop_core(ob.name)
     coll = ob.users_collection[0]
 

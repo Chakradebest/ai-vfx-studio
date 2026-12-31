@@ -101,7 +101,7 @@ original sound next to your footage and never overwrites anything.
 
 **Cut out and masks.** **Cut out**, then click on a person or a thing. Shift adds to the chosen cut-out, Alt takes away. People who were cut out stand where their feet touch the ground, so your objects
 can be in front of or behind them, and they push over what stands in their way. A layer *by distance* hides only what is behind it, with a distance for every pixel where the scene model or the
-movement gives one. *Use estimated depth* hides objects behind many surfaces at once, with soft edges. *Use selection as occluder* makes a stand-in of your own mesh.
+movement gives one. Under *Mask settings*, *Use estimated depth* hides objects behind many surfaces at once, with soft edges. *Use selection as occluder* makes a stand-in of your own mesh.
 
 **Moving things.** **Mark a moving thing**, then drag a box around something stiff that moves, such as a car or a box. It becomes an object with its real shape on its real way. When the camera sees the
 ground under it, the ground gives its size; otherwise it is found from the movement, which is less exact. Things that are too small to follow by detail are followed by their outline.
