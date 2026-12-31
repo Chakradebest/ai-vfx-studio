@@ -7,6 +7,7 @@ Everything is in scene coordinates: Z up, in meters when the scale is known.
 
 from __future__ import annotations
 
+import functools
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -176,8 +177,13 @@ def complete(v: View, raw: np.ndarray, guide: np.ndarray) -> None:
     v.depth = np.exp(np.log(np.maximum(raw, 1e-6)) * soft + np.log(np.maximum(filled, 1e-6)) * (1 - soft)).astype(np.float32)
 
 
+@functools.lru_cache(maxsize=1)
+def _engine() -> Stereo:
+    return Stereo()
+
+
 def measure_all(views: list[View], guides: list[np.ndarray], xyz: np.ndarray, ctx: JobContext) -> None:
-    st = Stereo()
+    st = _engine()
     raw, scores = [], []
     for i, v in enumerate(views):
         ctx.check()

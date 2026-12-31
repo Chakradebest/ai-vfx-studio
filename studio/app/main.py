@@ -789,8 +789,8 @@ def main() -> int:
     sys.excepthook = hook
     w.show()
     _title_bar(w)
-    from studio.jobs.once import remember_program
     from studio.export.blender import update_addon
+    from studio.jobs.once import remember_program
     try:
         remember_program()
         if v := update_addon():

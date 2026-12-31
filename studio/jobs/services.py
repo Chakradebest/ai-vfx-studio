@@ -544,6 +544,8 @@ def download_model(p: Project | None, q: dict, ctx: JobContext) -> dict:
     with ctx.stage("Downloading model"):
         download(q["model"], lambda f, m: ctx.progress(f, m), lambda: ctx.cancelled)
     _engines.clear()
+    from studio.depth.estimator import open_model
+    open_model.cache_clear()
     return {"model": q["model"]}
 
 
