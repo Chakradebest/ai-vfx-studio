@@ -18,10 +18,12 @@ from queue import Queue
 
 from studio.ai.models import drop_old_files
 from studio.core.errors import Cancelled, StudioError
+from studio.jobs.memory import give_back
 from studio.storage.files import app_home
 
 
 def main() -> int:
+    give_back()
     # Native libraries print to stdout. Keep the real one for the protocol and point fd 1 at stderr.
     proto = os.fdopen(os.dup(1), "w", encoding="utf-8", newline="\n", buffering=1)
     os.dup2(2, 1)
@@ -96,6 +98,7 @@ def main() -> int:
                   f"Details are in {app_home() / 'worker.log'}.", "details": {"trace": traceback.format_exc()[-1500:]}})
         finally:
             cancels.pop(jid, None)
+            give_back()
     return 0
 
 

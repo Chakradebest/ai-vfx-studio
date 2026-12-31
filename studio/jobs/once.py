@@ -29,6 +29,8 @@ def opened_by(folder: Path) -> bool:
 
 
 def main(argv: list[str]) -> int:
+    from studio.jobs.memory import give_back
+    give_back()
     from studio.storage.files import app_home
     a = {k: argv[argv.index(k) + 1] for k in ("--job", "--project", "--params", "--status") if k in argv[:-1]}
     log = logging.getLogger("studio.worker")

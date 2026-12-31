@@ -9,6 +9,15 @@ sys.path.insert(0, str(ROOT))
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 
+@pytest.fixture(autouse=True)
+def memory():
+    """As the worker does after every job."""
+    from studio.jobs.memory import give_back
+    give_back()
+    yield
+    give_back()
+
+
 @pytest.fixture(scope="session", autouse=True)
 def app_home(tmp_path_factory):
     """Keep tests away from the user's settings, but let them see downloaded models."""
