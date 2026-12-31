@@ -5,6 +5,8 @@ Blender's rigid bodies do the movement. Jelly is a rigid body too, with a wobble
 that keeps its foot where it stands. So it cannot sink into things or explode, and it can push others and be pushed.
 """
 
+import contextlib
+
 import bpy
 import numpy as np
 from mathutils import Matrix, Vector
@@ -67,10 +69,23 @@ def _ground(scene, man, spots):
     return c.tolist(), n.tolist()
 
 
+@contextlib.contextmanager
+def _visible(ob):
+    """Blender's physics commands refuse hidden objects, and filmed things are hidden in the fast view. So they are shown for a moment."""
+    was = ob.hide_get(), ob.hide_viewport
+    ob.hide_viewport = False
+    ob.hide_set(False)
+    try:
+        with bpy.context.temp_override(object=ob, active_object=ob, selected_objects=[ob], selected_editable_objects=[ob]):
+            yield
+    finally:
+        ob.hide_set(was[0])
+        ob.hide_viewport = was[1]
+
+
 def _body(ob, kind, shape, moving=False, mass=1.0, friction=0.8, margin=0.0):
-    c = bpy.context
     if ob.rigid_body is None:
-        with c.temp_override(object=ob, active_object=ob, selected_objects=[ob], selected_editable_objects=[ob]):
+        with _visible(ob):
             bpy.ops.rigidbody.object_add(type=kind)
     r = ob.rigid_body
     r.type, r.collision_shape = kind, shape
@@ -203,7 +218,7 @@ def clear(scene, forget=True):
             bpy.data.objects.remove(o)
             bpy.data.meshes.remove(me)
         elif o.rigid_body is not None and (o.get("vfxts_body") or importer.TAG in o or rubble.KEY in o):
-            with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o], selected_editable_objects=[o]):
+            with _visible(o):
                 bpy.ops.rigidbody.object_remove()
             o.pop("vfxts_body", None)
             if rubble.KEY in o:

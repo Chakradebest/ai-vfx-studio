@@ -10,4 +10,4 @@ blender_version_min = "4.2.0"
 license = ["SPDX:GPL-3.0-or-later"]
 
 [permissions]
-files = "Read scenes exported by the studio, and ask the studio to do more"
+files = "Read scenes made by the studio and ask the studio for more"

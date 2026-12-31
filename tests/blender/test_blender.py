@@ -19,6 +19,7 @@ from studio.storage.project import Project
 from tests.fixtures.clips import clip
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts"))
 TOLERANCE_PX = 0.05
 
 
@@ -35,7 +36,6 @@ pytestmark = [pytest.mark.blender, pytest.mark.skipif(not blenders(), reason="Bl
 
 @pytest.fixture(scope="module", params=["plain", "distorted"])
 def export(request, tmp_path_factory):
-    sys.path.insert(0, str(ROOT / "scripts"))
     import build_addon
     build_addon.sync_schema()
     path, sc = clip("walk", 60) if request.param == "plain" else clip("orbit", 60, 1300.0, k1=-0.12)
@@ -215,3 +215,49 @@ def test_bad_scene_gives_a_clear_error(exe, tmp_path):
             f"try:\n bpy.ops.vfxts.import_project(filepath={str(tmp_path / 'scene.json')!r})\nexcept RuntimeError as e: print('GOT',e)")
     r = subprocess.run([str(exe), "-b", "--factory-startup", "--python-expr", code], capture_output=True, text=True, timeout=60)
     assert "Update the add-on" in r.stdout
+
+
+@pytest.fixture(scope="module")
+def moving(tmp_path_factory):
+    """The room with a box that slides over the floor, followed and exported with the reconstructed scene."""
+    from studio.ai.models import is_installed
+    if not is_installed("depth-anything-v2-small"):
+        pytest.skip("the models are not there: scripts/fetch_models.py")
+    import build_addon
+    build_addon.sync_schema()
+    path, sc = clip("walk", 60, 520.0, cart=True)
+    p = Project.create(tmp_path_factory.mktemp("bt"), "cart")
+    for job, q in (("import_media", {"path": str(path)}), ("solve", {})):
+        apply_result(p, JOBS[job](p, q, JobContext()))
+    x = p.new_layer("Cart")
+    for i in range(60):
+        MaskFiles(p, x.id).write(i, cv2.resize(object_mask(sc, i, "cart"), mask_size(p.media), interpolation=cv2.INTER_NEAREST), key=i == 30)
+    for job, q in (("track_move", {"layer": x.id}), ("build_scene", {"preset": "preview", "views": 9}), ("export", {})):
+        apply_result(p, JOBS[job](p, q, JobContext()))
+    return p.path("exports", "blender")
+
+
+@pytest.mark.parametrize("exe", blenders(), ids=lambda p: p.parent.name)
+def test_real_and_added_things_live_in_one_world(moving, exe, tmp_path):
+    out = tmp_path / "t.json"
+    done = subprocess.run([str(exe), "-b", "--factory-startup", "--python", str(ROOT / "tests/blender/run_tools.py"), "--", str(ROOT / "blender_addon"), str(moving / "scene.json"), str(out), str(tmp_path)],
+                          capture_output=True, text=True, errors="replace", timeout=400)
+    assert out.exists(), done.stdout[-3000:] + done.stderr[-2000:]
+    r = json.loads(out.read_text())
+    (ROOT / "tests" / "_out" / "tools.json").write_text(json.dumps(r, indent=1))
+    assert r["ok"], r.get("error")
+    assert r["moving"][0] == "Cart" and r["way"] > 1.5
+    assert r["light"][:4] == ["CYCLES", True, "SHADOWS", True] and r["light"][4] > 0
+    assert r["physics"] == ["FINISHED"]
+    assert r["slip"] < 0.25 and r["rides"] > 0.5, "a block on the moving box rides along"
+    assert r["jelly"][0] > 0.5 and r["jelly"][1] == ["Basis", "Lean X", "Lean Y", "Squash", "Foot"]
+    assert r["post"][0] > 0.2 or r["post"][1] > 20, "the moving box pushes over what stands in its way"
+    assert r["back"] < 1e-4 and all(r["cleared"]), "without physics everything is where it was put"
+    b = r["break"]
+    assert b["pieces"] > 25 and b["hidden"] and b["shown"] and b["moved"] > 0.05 and b["deepest"] < -0.05 and -0.2 < b["ball"] < 0.6, b
+    assert r["whole"]
+    assert r["sign"][1] < 0.05 and r["sign"][2] > 0, "a sign hangs upright on the wall and faces the camera"
+    assert all(r["paint"]) and r["hdri"] > 10000 and r["cloudy"]
+    np.testing.assert_allclose(r["aim"], [-1 / 5**0.5, 0, 2 / 5**0.5], atol=2e-3)
+    assert r["names"] == ["clip with 3D.mp4", "clip with 3D 2.mp4"] and r["output"] == ["FFMPEG", "MPEG4"]
+    assert r["removed"] == [True, True, ""]
