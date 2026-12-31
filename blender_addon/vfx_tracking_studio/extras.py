@@ -62,7 +62,24 @@ def add(context, kind, text="Text", source=None):
 
 
 # --- paint -----------------------------------------------------------------------
-def paint(context, man, ob, image, around=True, strength=0.9):
+def _way_round(p, mid):
+    """How far along the outline of a building places lie, seen from above: a function of their direction from the middle, and the whole length."""
+    from mathutils.geometry import convex_hull_2d
+    q = p[np.random.default_rng(0).permutation(len(p))[:6000], :2] - mid[:2]
+    far = np.linalg.norm(q, axis=1)
+    q = q[far <= np.percentile(far, 99.3)]
+    h = q[convex_hull_2d([tuple(v) for v in q])]
+    t = np.linspace(0, 1, 40, endpoint=False)[:, None]
+    line = np.concatenate([a + (b - a) * t for a, b in zip(h, np.roll(h, -1, 0))])
+    a = np.arctan2(line[:, 1], line[:, 0])
+    line = line[np.argsort(a)]
+    a = np.sort(a)
+    way = np.r_[0, np.cumsum(np.linalg.norm(np.diff(line, axis=0), axis=1))]
+    whole = way[-1] + np.linalg.norm(line[0] - line[-1])
+    return lambda x: np.interp((x + np.pi) % (2 * np.pi) - np.pi, np.r_[a - 2 * np.pi, a, a + 2 * np.pi], np.r_[way - whole, way, way + whole]), whole
+
+
+def paint(context, man, ob, image, around=True, strength=0.9, mask=None):
     """A picture on a building, like paint: it follows the shape and keeps the light and dirt of the footage."""
     scene = context.scene
     clip = importer.find(bpy.data.movieclips, man, "plate")
@@ -98,10 +115,9 @@ def paint(context, man, ob, image, around=True, strength=0.9):
         a = np.arctan2(q[:, 1] - mid[1], q[:, 0] - mid[0])
         cam = scene.camera.matrix_world.translation
         front = math.atan2(cam.y - mid[1], cam.x - mid[0])  # the middle of the picture faces the camera
-        a = (a - front + np.pi) % (2 * np.pi)
-        length = 2 * np.pi * float(size[:2].mean()) / 2
+        along, length = _way_round(p, mid)
         times = max(1, round(length / (high * aspect)))
-        u = a / (2 * np.pi) * times
+        u = ((along(a) - along(np.array([front]))[0]) / length + 0.5) % 1.0 * times
         starts = np.empty(len(me.polygons), np.int32)
         me.polygons.foreach_get("loop_start", starts)
         total = np.empty(len(me.polygons), np.int32)
@@ -153,7 +169,24 @@ def paint(context, man, ob, image, around=True, strength=0.9):
     nt.links.new(foot.outputs[0], blend.inputs[6])
     nt.links.new(mul.outputs[0], blend.inputs[7])
     nt.links.new(blend.outputs[2], e.inputs[0])
-    nt.links.new(e.outputs[0], o.inputs[0])
+    # Seen almost edge-on the measured surface is ragged. There the building itself is shown.
+    clear, mix, face, keep = (nt.nodes.new(k) for k in ("ShaderNodeBsdfTransparent", "ShaderNodeMixShader", "ShaderNodeLayerWeight", "ShaderNodeMapRange"))
+    keep.inputs["From Min"].default_value, keep.inputs["From Max"].default_value = 0.93, 0.82
+    nt.links.new(face.outputs["Facing"], keep.inputs["Value"])
+    amount = keep.outputs[0]
+    if mask is not None:  # and never outside its own cut-out
+        cut, both = nt.nodes.new("ShaderNodeTexImage"), nt.nodes.new("ShaderNodeMath")
+        cut.image, cut.extension, both.operation = mask, "EXTEND", "MULTIPLY"
+        cut.image_user.frame_duration, cut.image_user.frame_start, cut.image_user.frame_offset = t["frame_count"], t["frame_start"], t["frame_start"] - 1
+        cut.image_user.use_auto_refresh = True
+        nt.links.new(win.outputs["Window"], cut.inputs[0])
+        nt.links.new(cut.outputs[0], both.inputs[0])
+        nt.links.new(amount, both.inputs[1])
+        amount = both.outputs[0]
+    nt.links.new(amount, mix.inputs[0])
+    nt.links.new(clear.outputs[0], mix.inputs[1])
+    nt.links.new(e.outputs[0], mix.inputs[2])
+    nt.links.new(mix.outputs[0], o.inputs[0])
     me.materials.clear()
     me.materials.append(mat)
     me.polygons.foreach_set("material_index", np.zeros(len(me.polygons), np.int32))

@@ -118,6 +118,7 @@ class VFXTS_State(bpy.types.PropertyGroup):
     break_how: EnumProperty(name="How", items=[("BALL", "Steel ball", "A heavy ball crashes into it"), ("THING", "Selected object", "The selected object of yours crashes into it"), ("FALL", "It falls in", "The ground gives way")])
     break_size: FloatProperty(name="Size", default=1.0, min=0.1, max=10, description="Of the broken place")
     paint_image: PointerProperty(name="Picture", type=bpy.types.Image)
+    paint_inside: BoolProperty(name="Only inside the chosen cut-out", description="For clean edges: cut the building out first and choose it in the list")
     paint_around: BoolProperty(name="All the way round", default=True, description="Off: the picture lies on it from the front")
     weather: EnumProperty(name="Light", update=lambda self, c: _weather(self, c), items=[("VIDEO", "Video", "As measured in the footage"), ("SUNNY", "Sunny", "Bright sun and sharp shadows"), ("CLOUDY", "Cloudy", "Soft light, hardly any shadow")])
     surfaces: EnumProperty(name="Scene", default="TEXTURE", update=lambda self, c: _surfaces(self, c), items=[("TEXTURE", "Picture", "The scene with the footage on it"), ("OBJECT", "By kind", "Walls and buildings blue, trees green, ground orange, cars red"), ("WIRE", "Lines", "The scene as a net")])
@@ -834,6 +835,29 @@ Shift click adds to the chosen cut-out, Alt click takes away from it"""
         return cut(self, context, [[*p, 0 if event.alt and more else 1]], st.layers[min(st.active_layer, len(st.layers) - 1)].layer_id if more else "")
 
 
+def _visible_spot(context, ob):
+    """A place in the picture, 0..1 from the top left, that surely shows an object of the reconstructed scene. None when it is hidden."""
+    import numpy as np
+    from bpy_extras.object_utils import world_to_camera_view
+    from mathutils import Vector
+    cam, n = context.scene.camera, len(ob.data.vertices)
+    m = ob.matrix_world
+    dg = context.evaluated_depsgraph_get()
+    good = []
+    for i in range(0, n, max(1, n // 300)):
+        p = m @ ob.data.vertices[i].co
+        q = world_to_camera_view(context.scene, cam, p)
+        if q.z > 0 and 0.02 < q.x < 0.98 and 0.02 < q.y < 0.98:
+            o = cam.matrix_world.translation
+            ok, at, _, _, hit, _ = context.scene.ray_cast(dg, o, Vector(p - o).normalized())
+            if not ok or (at - o).length > 0.97 * (p - o).length:
+                good.append((q.x, 1 - q.y))
+    if len(good) < 8:
+        return None
+    a = np.array(good)
+    return tuple(float(v) for v in a[np.argmin(np.abs(a - np.median(a, axis=0)).sum(1))])
+
+
 def _placed(before):
     def done(scene, data):
         """The scene got another floor or size. The user's own things keep their place in the picture."""
@@ -1005,10 +1029,27 @@ class VFXTS_OT_paint(bpy.types.Operator):
         if man is None:
             return {"CANCELLED"}
         o = context.active_object
-        extras.paint(context, man, o, context.scene.vfxts.paint_image, context.scene.vfxts.paint_around)
+        st = context.scene.vfxts
+        x = st.layers[min(st.active_layer, len(st.layers) - 1)] if st.paint_inside and len(st.layers) else None
+        extras.paint(context, man, o, st.paint_image, st.paint_around, mask=importer.find(bpy.data.images, man, "mask:" + x.layer_id) if x else None)
         if _own(o):  # a shape that was lined up with the building only carries the picture
             o.hide_render = True
             o.hide_set(True)
+        elif x is None and _job is None and link.command() and link.project_of(os.path.dirname(bpy.path.abspath(st.path))):
+            at = _visible_spot(context, o)
+            if at:  # its exact outline comes a little later, and gives the paint clean edges
+                name, image, around = o.name, st.paint_image, st.paint_around
+
+                def done(scene, data):
+                    said = _cut(scene, data)
+                    man, _ = exchange.load(bpy.path.abspath(scene.vfxts.path))
+                    ob, mask = scene.objects.get(name), importer.find(bpy.data.images, man, "mask:" + data["layer"]["id"])
+                    if ob and mask:
+                        extras.paint(bpy.context, man, ob, image, around, mask=mask)
+                        return "The paint has clean edges now"
+                    return said
+                f = context.scene.frame_current - man["timing"]["frame_start"] + man["source"]["first_frame"]
+                _ask(self, context, "cut_out", {"frame": f, "points": [[*at, 1]], "name": o.name}, done)
         return {"FINISHED"}
 
 
@@ -1506,6 +1547,8 @@ class VFXTS_PT_model(bpy.types.Panel):
             box.label(text="Paint “%s”" % o.name, icon="BRUSH_DATA")
             box.template_ID(st, "paint_image", open="image.open")
             box.prop(st, "paint_around")
+            if len(st.layers):
+                box.prop(st, "paint_inside")
             box.operator("vfxts.paint")
         elif not st.has_model:
             col.operator("vfxts.map_scene", icon="MESH_GRID")
