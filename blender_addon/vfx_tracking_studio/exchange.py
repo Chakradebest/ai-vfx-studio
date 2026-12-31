@@ -188,6 +188,8 @@ def validate(d, root=None):
             if m.get("distance_map"):
                 pattern_ref(m["distance_map"].get("pattern"), label + ".distance_map.pattern", start, count)
         pattern_ref(m.get("pattern"), label + ".pattern", start, count)
+        if m.get("solid"):
+            file_ref(m["solid"], label + ".solid")
     if d.get("depth"):
         pattern_ref(d["depth"].get("pattern"), "depth.pattern", start, count)
     for i, o in enumerate(d.get("occluders") or []):

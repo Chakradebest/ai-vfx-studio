@@ -104,12 +104,12 @@ def estimate(a: dict, meta: dict, ctx: JobContext | None = None, cut: np.ndarray
     pn = vn[faces[pick]].mean(1)
     pn /= np.maximum(np.linalg.norm(pn, axis=1, keepdims=True), 1e-9)
     pv, pk = mid[pick], of[pick]
-    # Compared only with its own kind and similar color, because dark paint is not shade.
-    chroma = np.round(np.log(color[pick] / lum[pick, None] + 1e-3)[:, [0, 2]] / 0.35).astype(int)
+    # Compared only with its own kind and roughly the same color, because dark paint is not shade. Shade is a little bluer than sunlight.
+    chroma = np.round(np.log(color[pick] / lum[pick, None] + 1e-3)[:, [0, 2]] / 0.7).astype(int)
     group = np.unique(np.c_[pk, chroma], axis=0, return_inverse=True)[1].ravel()
     count = np.bincount(group)
     good = count[group] > 150
-    pv, pn, group, pick = pv[good], pn[good], np.unique(group[good], return_inverse=True)[1], pick[good]
+    pv, pn, pk, group, pick = pv[good], pn[good], pk[good], np.unique(group[good], return_inverse=True)[1], pick[good]
     if len(pv) < 2000:
         return _unknown(color, lum)
     y = np.log(lum[pick])
@@ -171,10 +171,10 @@ def estimate(a: dict, meta: dict, ctx: JobContext | None = None, cut: np.ndarray
     x = lit(coarse, pv, pn, best, cell)
     flat = pn[:, 2] > 0.9
     on, off = flat & (x > 0.7 * best[2]), flat & (x == 0)
-    ratio = _contrast(pv, group, color[pick], on, off, 25 * meta["voxel"])
+    ratio = _contrast(pv, pk, color[pick], on, off, 25 * meta["voxel"])
     if ratio is None:
         on, off = x > 0.6, x == 0
-        ratio = _contrast(pv, group, color[pick], on, off, 60 * meta["voxel"])
+        ratio = _contrast(pv, pk, color[pick], on, off, 60 * meta["voxel"])
     sure = float(np.clip((top - 0.12) / 0.25, 0, 1) * np.clip(margin / 0.05, 0.2, 1))
     if exact:
         sure = 1.0
@@ -201,14 +201,14 @@ def _clear_sky(height: float) -> float:
 
 
 def _contrast(p: np.ndarray, group: np.ndarray, color: np.ndarray, on: np.ndarray, off: np.ndarray, reach: float) -> np.ndarray | None:
-    """Brightness in the light over brightness in the shade, per channel, from places close to each other."""
+    """Brightness in the light over brightness in the shade, per channel, from places of one kind close to each other."""
     cells = np.floor(p / reach).astype(np.int64)
     _, c = np.unique(np.c_[cells[:, :2], group], axis=0, return_inverse=True)
     c = c.ravel()
     n = int(c.max()) + 1
     a, b = np.bincount(c[on], minlength=n), np.bincount(c[off], minlength=n)
     use = np.flatnonzero((a >= 6) & (b >= 6))
-    if len(use) < 4:
+    if len(use) < 2:
         return None
     out, weight = [], []
     logs = np.log(np.maximum(color, 1e-4))
@@ -225,7 +225,7 @@ def _contrast(p: np.ndarray, group: np.ndarray, color: np.ndarray, on: np.ndarra
             continue
         out.append(np.median(logs[j[x > 0]], axis=0) - np.median(logs[j[x == 0]], axis=0))
         weight.append(min((x > 0).sum(), (x == 0).sum()) * r**4)
-    if len(out) < 4:
+    if len(out) < 2:
         return None
     out, weight = np.array(out), np.array(weight, float)
     i = np.argsort(out.mean(1))

@@ -12,7 +12,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 from scipy.linalg import cho_factor, cho_solve
-from scipy.sparse import block_diag, bsr_matrix, coo_matrix, csc_matrix, identity
+from scipy.sparse import bsr_matrix, coo_matrix, csc_matrix, identity
 from scipy.sparse.linalg import splu
 
 from studio.core.transforms import rotvec_to_matrix
@@ -146,7 +146,7 @@ def refine(s: Shot, p: Path, k: Rules, rounds: int = 12) -> Path:
         hf[:, range(6), range(6)] *= 1 + damp
         hx[:, range(3), range(3)] *= 1 + damp
         hx[:, range(3), range(3)] += 1e-9 + 1e-6 * np.trace(hx, axis1=1, axis2=2)[:, None] + ~seen[:, None]
-        big = block_diag(list(hf), format="csc") + hs + 1e-9 * identity(6 * nf)
+        big = _diagonal(hf) + hs + 1e-9 * identity(6 * nf)
         g = gf.ravel() + gs
         if k.points:
             inv = np.linalg.inv(hx)
@@ -177,6 +177,11 @@ def refine(s: Shot, p: Path, k: Rules, rounds: int = 12) -> Path:
         if it > 3 and np.abs(turn).max() < 1e-6 and np.abs(df[:, 3:]).max() < 1e-3 * near:
             break
     return p
+
+
+def _diagonal(m: np.ndarray):
+    n = len(m)
+    return csc_matrix(bsr_matrix((m, np.arange(n), np.arange(n + 1)), shape=(m.shape[1] * n, m.shape[2] * n)))
 
 
 def _reach(p: Path) -> float:

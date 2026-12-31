@@ -126,13 +126,21 @@ def camera_path(kind: str, n: int):
     return r, -np.einsum("nij,nj->ni", r, c)
 
 
+CART = 2.6  # how far the box moves in the whole clip
+
+
 def make_scene(kind="walk", n=90, width=960, height=540, focal=820.0, contrast=1.0, k1=0.0, k2=0.0, fps=30.0,
-               dynamic=False, zoom=None, noise=1.5) -> Scene:
+               dynamic=False, zoom=None, noise=1.5, cart=False) -> Scene:
     r, t = camera_path(kind, n)
     quads = room(contrast)
     if dynamic:  # a large textured panel that moves independently of the scene
         quads.append(quad("mover", (-2.6, -1.0, 3.4), (1.5, 0, 0), (0, 2.4, 0), 220, 21, (70, 90, 160), 1.2,
                           (3.4 / n, 0, 0)))
+    if cart:  # a box of 0.9 x 0.6 x 0.7 that slides over the floor
+        go, x, y, z = (CART / n, 0, 0), -2.2, 1.6, 3.45
+        for name, o, u, v, seed in (("front", (0, -0.6, 0), (0.9, 0, 0), (0, 0.6, 0), 31), ("top", (0, -0.6, 0.7), (0.9, 0, 0), (0, 0, -0.7), 32),
+                                    ("right", (0.9, -0.6, 0), (0, 0, 0.7), (0, 0.6, 0), 33), ("left", (0, -0.6, 0.7), (0, 0, -0.7), (0, 0.6, 0), 34)):
+            quads.append(quad("cart_" + name, (x + o[0], y + o[1], z + o[2]), u, v, 260, seed, (178, 128, 60), 1.2, go))
     f = None if zoom is None else np.linspace(focal, focal * zoom, n)
     return Scene(quads, Intrinsics.simple(width, height, focal, k1=k1, k2=k2), r, t, fps, f, noise)
 
