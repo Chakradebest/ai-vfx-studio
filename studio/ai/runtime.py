@@ -115,6 +115,10 @@ class Graph:
             o.add_free_dimension_override_by_name(k, v)
         if p == "DmlExecutionProvider":
             o.enable_mem_pattern = False
+        # On the processor every open model would keep the most memory it ever used, together 7 GB after building a scene.
+        # The prompt model runs hundreds of times in small steps: there it is little, and twice as fast.
+        if p is None and self.path.stem != "prompt":
+            o.enable_cpu_mem_arena = o.enable_mem_pattern = False
         o.intra_op_num_threads = threads() if p is None else 2
         # Idle threads must not spin: they would take the processor from decoding and from the rest of the computer.
         o.add_session_config_entry("session.intra_op.allow_spinning", "0" if p else "1")

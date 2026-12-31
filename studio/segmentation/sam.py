@@ -96,12 +96,19 @@ class SamEngine:
         j = 0 if single else 1 + int(r["scores"][0, 1:].argmax())
         return to_mask(r["masks"][0, j], rgb.shape[:2], cv2.resize(rgb, (SIDE, SIDE), interpolation=cv2.INTER_AREA))
 
+    def _spots(self, e: dict, points: np.ndarray) -> dict:
+        """Masks and scores for one click each. A graphics card takes all at once, the processor four at a time, which needs far less memory."""
+        g = self._graph("prompt")
+        n = len(points) if g.gpu else 4
+        r = [g(**e, points=points[i:i + n], labels=np.tile(np.int32([1, -1]), (len(points[i:i + n]), 1))) for i in range(0, len(points), n)]
+        return {k: np.concatenate([x[k] for x in r]) for k in ("masks", "scores")}
+
     def grab(self, rgb: np.ndarray, box: list) -> np.ndarray:
         """The object inside a roughly drawn box. A box alone makes the model return whatever fills it best, often the ground around."""
         lo, size = np.array(box[:2]), np.array(box[2:]) - np.array(box[:2])
         at = np.stack(np.meshgrid(np.linspace(0.2, 0.8, 7), np.linspace(0.2, 0.8, 4)), -1).reshape(-1, 2)
         part = np.stack([(lo + at * size) * SIDE, np.zeros_like(at)], 1).astype(np.float32)
-        r = self._graph("prompt")(**self._embed(rgb), points=part, labels=np.tile(np.int32([1, -1]), (28, 1)))
+        r = self._spots(self._embed(rgb), part)
         m, s = r["masks"][:, 1:].reshape(-1, 256, 256), r["scores"][:, 1:].ravel()
         inside = np.zeros((256, 256), bool)
         x0, y0, x1, y1 = (np.array(box) * 256).round().astype(int)
@@ -133,7 +140,7 @@ class SamEngine:
             part = pts[k:k + 28]
             n = len(part)
             part = np.concatenate([part, np.repeat(part[-1:], 28 - n, 0)])  # one fixed size, so the graphics card compiles once
-            r = self._graph("prompt")(**e, points=part, labels=np.tile(np.int32([1, -1]), (28, 1)))
+            r = self._spots(e, part)
             m, s = r["masks"][:n, 1:].reshape(-1, 256, 256), r["scores"][:n, 1:].ravel()
             for i in np.flatnonzero(s > 0.75):
                 on = m[i] > 0

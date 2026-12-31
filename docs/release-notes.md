@@ -21,6 +21,9 @@
 **Masks in Blender**
 - **The app now updates the add-on in Blender by itself**, and both warn when an export was made by an older version. Old add-ons and exports showed less exact masks even after the app was updated.
 
+**Lighter on laptops**
+- Without a graphics card, building the 3D scene needs far less memory: 4.3 GB at most instead of 14.3 GB in our test scene, at the same speed. On Linux, memory is given back after every job.
+
 **After the update:** open the app once, restart Blender, and press *Export* once more in existing projects. Press *Build scene* again to get the light of the footage.
 
 **Download**
