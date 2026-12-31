@@ -99,7 +99,7 @@ def check(project: Project) -> list[dict]:
     if not project.data["scene"]["metric"]:
         add("info", "Scene scale is an assumption. Set a known distance in Scene for real units.")
     if not project.data["scene"].get("floor", True) and s.meta["kind"] in ("free", "zoom"):
-        add("warning", "The ground is a guess, because no floor was found.", "Set it in Scene, or use Place on footage in Blender, so objects do not slide.")
+        add("warning", "The ground is a guess, because no floor was found.", "Set it in Scene, or press Set floor in Blender, so objects do not slide.")
     info = project.media
     why = needs_plate(info, s.k)
     if why and "plate" in project.data["export"]["include"]:

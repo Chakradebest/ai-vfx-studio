@@ -55,6 +55,12 @@ Then it names what it sees and splits the surface into objects. *Fast*, *Balance
 What the camera never saw is missing. Ground that is hidden under trees or behind houses is filled in and is a separate object, *Filled ground*. Cars, people and animals that move are recognized and left out; parked cars stay. The
 names are guesses by an AI model that knows 150 kinds of things; expect some wrong ones. It works best when the camera moves around or along the place.
 
+**Footage** shows every dot in the color of what it lies on: orange for ground, blue for buildings, green for trees, red for cars, and other colors for other things. Press **Correct an area** and drag a box around
+something that was recognized wrongly. Say what it is, or let the app look again more closely. It is found again from other places of the camera, so the correction holds for the whole scene, and it is kept when you build again.
+
+**Mark a moving thing**, then drag a box around a car, a box or anything stiff that moves by itself. The app follows points on it, solves its movement against the camera, and measures its shape. *Contact* tells whether it stays
+on the ground; *Find out* is right for most. In Masking, *This moves* does the same with a mask you already have. See *The VFX Studio tab in Blender* for what to do with it.
+
 **Ground, origin and size.** The floor is detected when it is visible. Without a flight record the scene is scaled as if the camera were 1.6 m above it, or 30 m when it clearly flies. For real units,
 turn on *Pick points*, click two points whose distance you know, enter it and press **Set distance**. Three or more points can define the ground. The model follows such changes.
 
@@ -69,7 +75,7 @@ turn on *Pick points*, click two points whose distance you know, enter it and pr
 Hair, motion blur, glass and reflections need manual work: use *Follow image edges*, *Feather* and the brush.
 
 **Depth order** decides what a layer covers. *From solved points* uses the real distance of the object, so your 3D objects can pass in
-front of it as well as behind. Moving objects have no solved points; set their distance by hand or use *Always in front*.
+front of it as well as behind. Marked moving things and people who were cut out have their own distance. For other moving objects set it by hand or use *Always in front*.
 
 ## Depth
 
@@ -81,26 +87,38 @@ surroundings, not for clean edges. The typical error against the solved points i
 The export folder contains everything; see [the format](../architecture/exchange-format.md). If the lens distorts, a corrected copy of the
 footage is written, because Blender cameras have no distortion. ST maps for adding it back are in `lens/`.
 
-In Blender, **Import project** builds the camera, footage, points and compositing. **Import the scene** adds the reconstructed scene; see below. After exporting again, press **Update imported assets**:
-your own objects stay as they are.
+Exporting again is fast: footage and masks that have not changed are kept. In Blender press **Update imported assets** afterwards; your own objects stay as they are.
 
-**Placing objects so they stay locked.** An object slides when it is at the wrong distance, even if the camera is solved perfectly. Select it, press
-**Place on footage** and click the surface where it should stand: floor, roof, wall or table. The add-on finds the real surface from the tracked points
-around the click, or on the reconstructed scene when it is there, which is more exact. Click on the surface, not on its edge. When two surfaces are possible, the add-on says that it is not certain. **Add shadow on the ground** shows the object's shadow on the footage in Cycles.
+### The VFX Studio tab in Blender
 
-**The reconstructed scene.** Every object is its own mesh, with its origin on the ground, sorted into collections. *In renders* decides what it does: *Visible*, *Hides what is behind it*,
-*Catches shadows* or *Not rendered*. *Lit by my lamps* switches from the light of the video to the lights of your Blender scene. Delete or move single objects freely; *Update the scene* brings them back.
+Press N in the 3D view. **Import project** opens an export. Or stay in Blender: **Track a video**, or drag a video into the 3D view. The studio then works in the background, and the result opens by itself.
 
-**Show masks in the view**, under **Occlusion**, makes the 3D view look like the finished render. It is on after an import. Turn it off when playback is too slow; renders always use the masks.
+*Fast* shows footage, masks and your objects together. *Rendered* adds real light and shadows. *3D scene* lets you walk around in the reconstructed place. **Render video** writes an mp4 with the
+original sound next to your footage and never overwrites anything.
 
-Under **Occlusion**:
+**Add objects.** Choose a shape, text or your own model, press **Add with a click** and click where it goes. On the ground it stands and faces the camera, on a wall it hangs flat. The wheel changes its size.
+*Move the selected object* does the same with an object that is there. An object that slides is at the wrong distance: click again on the surface, not on its edge.
 
-| Method | Best for | Limits |
-|---|---|---|
-| Mask layers, by distance | Walls, doors, furniture, trees | A distance for every pixel, taken from the scene model, otherwise from tracked points. With very few points, one distance per frame |
-| Mask layers, always in front | People, moving things | Covers everything |
-| Estimated depth | Many surfaces at once | Soft, imprecise edges |
-| Occluder geometry | Masks without compositing, shadows | The shape of the object from the scene model, or a flat one without it. Hidden until you turn it on; or model your own and press *Use selection as occluder* |
+**Cut out and masks.** **Cut out**, then click on a person or a thing. Shift adds to the chosen cut-out, Alt takes away. People who were cut out stand where their feet touch the ground, so your objects
+can be in front of or behind them, and they push over what stands in their way. A layer *by distance* hides only what is behind it, with a distance for every pixel where the scene model or the
+movement gives one. *Use estimated depth* hides objects behind many surfaces at once, with soft edges. *Use selection as occluder* makes a stand-in of your own mesh.
+
+**Moving things.** **Mark a moving thing**, then drag a box around something stiff that moves, such as a car or a box. It becomes an object with its real shape on its real way. When the camera sees the
+ground under it, the ground gives its size; otherwise it is found from the movement, which is less exact. Things that are too small to follow by detail are followed by their outline.
+
+**Physics.** Choose for each object whether it is *Solid*, *Jelly*, *Fixed* or without physics, its weight and its bounce, and press **Calculate physics**. Objects fall, stand on the ground, on roofs and on moving
+things, bounce off walls, and are pushed by what moves. Press it again after every change. *Remove physics* puts everything back. **Break the ground** cracks it where you click, at the current frame.
+
+**Light and shadows.** **Match light and shadows** places the sun where it stands in the footage, found from the shadows in the reconstructed scene, or from the time and place in the flight record of a drone.
+It takes the color and strength of sun and sky, and a picture of the surroundings for reflections. The reconstructed scene catches your shadows and hides what is behind it, but is not visible itself. *Turn the sun*
+corrects the direction: the end of the shadow follows the mouse. *Save HDRI* writes the light to a file. Rendering uses Cycles.
+
+**Reconstructed scene.** Every object is its own mesh, with its origin on the ground, sorted into collections. *In renders* decides what it does: *Visible*, *Hides what is behind it*, *Catches shadows* or
+*Not rendered*. *By kind* colors it: ground orange, buildings blue, trees green, cars red. To paint a building select it, choose a picture and press **Paint it**.
+
+**Floor and size.** *Set floor*: click on the floor when the ground is wrong. *Set size*: enter how long something is and click its two ends. Nothing moves in the picture.
+
+**Several shots.** A video with cuts opens as one Blender scene per shot, and the scene *Whole video* plays and renders them in order.
 
 `examples/make_demo_scene.py` builds a complete shot from the example.
 

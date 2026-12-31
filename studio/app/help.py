@@ -22,26 +22,51 @@ GUIDE = "https://github.com/Chakradebest/ai-vfx-studio/blob/main/docs/user_guide
 STEPS = (
     ("Start a project", "Press New project from footage, choose your video, then a folder for the project. Your video is never changed. The app recognizes the camera by itself.", "home"),
     ("Track the camera", "Press Track and solve. \"Good solve\" in green means you can go on. There is nothing to set: lens, distortion and rolling shutter are measured.", "tracking"),
+    ("Mark what moves (optional)", "In Scene, press Mark a moving thing and drag a box around a car, a box or anything stiff that moves. Its way through the scene and its shape are measured in about a minute.", "scene"),
     ("Build the 3D scene (optional)", "Press Build scene. You get a 3D model of the place in which every object is separate and has a name, and a map that shows where everything is.", "scene"),
     ("Mask what stands in front (optional)", "Choose the object in Scene and press Make a mask, or click it in Masking. Press Use this mask, then Propagate through the clip.", "masking"),
     ("Estimate depth (optional)", "Only for fog, focus effects or rough cover against many surfaces. For clean edges, masks are better.", "depth"),
     ("Export", "Press Export. Blender opens the file scene.json in that folder.", "export"),
 )
-BLENDER = ("1. Press the button below once, and again after every update of this app. Close Blender first.\n"
+BLENDER = ("1. Press the button below once. After an update of this app the add-on in Blender is updated by itself; restart Blender if it was open.\n"
            "2. Open Blender, move the mouse over the 3D view and press N. Open the VFX Studio tab.\n"
-           "3. Press Import project and choose scene.json from your export folder.\n"
-           "4. You now look through the solved camera, and masks already hide your objects where they should. Numpad 0 leaves this camera and returns to it.\n"
-           "5. Add an object with Shift+A. Press Place on footage in the VFX Studio tab and click the spot where it should stand.\n"
-           "6. Press Add shadow on the ground, and turn your light until the shadows match.\n"
-           "7. Press Space to play and F12 to render a frame. Ctrl+F12 renders the whole shot.")
-MASKS = ("Under Occlusion, Show masks in the view turns the live masks on and off. With it, the 3D view looks like the finished render. Blender's normal gray view never shows masks.\n"
+           "3. Press Import project and choose scene.json from your export folder. Or do everything in Blender: drag a video into the 3D view, or press Track a video.\n"
+           "4. Fast shows footage, masks and your objects together. Rendered adds real light and shadows. 3D scene lets you walk around.\n"
+           "5. Under Add objects choose a shape, text or your own model, press Add with a click, and click where it goes. On the ground it stands, on a wall it hangs.\n"
+           "6. Press Match light and shadows.\n"
+           "7. Press Render video. You get an mp4 with the original sound next to your footage. Nothing is ever overwritten.")
+SHOTS = ("A video with cuts has several shots, and each needs a camera of its own. In Media press Track every shot, then double-click a shot to open it.\n"
+         "In Blender every shot gets a scene of its own, so what you add to one stays out of the others. The scene Whole video plays and renders them all.")
+DOTS = ("In Scene, Footage shows every dot in the color of what it lies on: orange for floors, roads and ground, blue for buildings and walls, green for trees, red for cars, and a color of its own for everything else.\n"
+        "Is something wrong? Press Correct an area, drag a box around it and say what it is, or choose Look again, more closely. The correction holds for the whole scene and is kept when you build it again.")
+MOVING = ("In the app: Scene, Mark a moving thing, then drag a box around it. Or in Masking: choose its mask and press This moves.\n"
+          "In Blender: press Mark a moving thing and drag a box. The app does the work in the background, and the result appears by itself.\n"
+          "What you put on it rides along, and what stands in its way is pushed over.\n"
+          "It is for stiff things such as cars and boxes. For people use Cut out.\n"
+          "Very small or smooth things are followed by their outline only, which is less exact. The app says so.")
+PHYSICS = ("Select an object of your own. Under Physics choose what it is: Solid, Jelly, Fixed or No physics. Then press Calculate physics and play.\n"
+           "Your objects fall, stand on real surfaces, bounce off walls and ride on moving things. Weight, Bounce and, for jelly, Softness change how they behave.\n"
+           "Stay until hit keeps an object in place until something runs into it. Press Calculate physics again after every change.\n"
+           "Remove physics puts everything back to where you placed it.")
+CUT = ("Press Cut out and click on a person or a thing. It is outlined in every frame, and your objects go behind it.\n"
+       "Shift and click adds something to the chosen cut-out, Alt and click takes something away.\n"
+       "People who were cut out also push over what stands in their way. Others bump into it, under the list, switches that off.")
+BREAK = ("Go to the frame where it should happen. Under Physics, Break the ground, choose a steel ball, your selected object, or It falls in. Press the button and click the ground.\n"
+         "The pieces carry the real picture of the ground. The small x removes the break again.")
+PAINT = ("Select a building of the reconstructed scene, or a shape you lined up with it. Under Reconstructed scene choose a picture and press Paint it.\n"
+         "The picture goes round the building and keeps the light and the structure of the wall. A little later its edges become exact, because the app cuts the building out.")
+LIGHT = ("Match light and shadows puts the sun where it stands in the footage and lights your objects with the colors of the place. Your shadows fall on the real ground and walls, and mirrors show the real surroundings.\n"
+         "The sun is found from the shadows in the picture. Drone clips with a flight record use the exact time and place instead. Nothing of that leaves your computer.\n"
+         "It needs the reconstructed scene. Without it the light is soft and a guess.\n"
+         "Not quite right? Press Turn the sun and move the end of the shadow with the mouse. Sunny and Cloudy change the weather. Save HDRI writes the light for other scenes.")
+MASKS = ("Blender's normal gray view never shows masks. Press Fast or Rendered at the top of the tab.\n"
          "By distance hides only what is behind the masked object, measured at every pixel. Build the scene before you export for the most exact result.\n"
-         "Playback is slow? Turn the live masks off while you animate. The render always uses them.\n"
-         "The hidden Occluder object has the shape of the masked thing. You only need it for masks without compositing: turn on its eye and its camera in the outliner.")
-SCENE = ("Import the scene, in the same tab, brings in the 3D model: one mesh for every building, tree, piece of furniture and so on, with the picture of your video on it.\n"
-         "In renders: Visible shows it. Hides what is behind it and Catches shadows keep it invisible, but let your objects interact with the real place.\n"
-         "Lit by my lamps: off, the scene looks as filmed. On, your lamps light it, for example for a night version.\n"
-         "Place on footage is more exact once the scene is there, because objects then stand on the real surface.")
+         "Blender says that an export was made by an older studio? Press Export again there. Older exports have less exact masks.\n"
+         "The hidden Occluder object has the shape of the masked thing. You only need it for masks without compositing.")
+SCENE = ("Import the scene brings in the 3D model: one mesh for every building, tree, piece of furniture and so on, with the picture of your video on it. Build the place in 3D makes it, when the app has not done so yet.\n"
+         "Picture, By kind and Lines change how it looks while you work: with the footage on it, blue walls and orange ground, or a net.\n"
+         "In renders: Catches shadows is the usual choice. The footage shows the place, and the model hides, shades and reflects. Visible renders the model itself, for new camera moves.\n"
+         "Set floor and Set size, under Floor and size, correct the ground and the real size. Nothing moves in the picture.")
 SCENE_TIPS = ("Move around the place while filming. What the camera never saw cannot be built; such ground is filled in and named Filled ground.\n"
               "Names are a first guess of the AI. Rename an object with a double-click. Join parts that belong together: hold Ctrl, choose them, press Join.\n"
               "Without a graphics card, choose Detailed for better names. It takes longer.\n"
@@ -51,12 +76,16 @@ SCENE_TIPS = ("Move around the place while filming. What the camera never saw ca
 PROBLEMS = (
     ("Poor solve", "Set Quality to High and solve again. In Tracking, press R and draw around moving cars or people so they are ignored."),
     ("Insufficient parallax", "The camera only turned in place. Film again while moving sideways or around things."),
-    ("The object slides in Blender", "It is probably at the wrong distance. Select it, press Place on footage and click the surface it should stand on. "
+    ("The object slides in Blender", "It is probably at the wrong distance. Select it, press Move the selected object and click the surface it should stand on. "
      "If it still slides, look for red bars in the Tracking timeline: those frames are uncertain."),
-    ("No floor was found", "The ground in Blender is then a guess. In Scene, open Ground, origin and size, pick three points on the ground and press Set as ground, or always use Place on footage."),
+    ("No floor was found", "The ground in Blender is then a guess. In Scene, open Ground, origin and size, pick three points on the ground and press Set as ground, or press Set floor in Blender."),
     ("The mask loses the object", "Go to that frame, correct it with the brush or a click, and propagate again. Your corrections always win."),
-    ("Masks do not work in Blender's 3D view", "In the VFX Studio tab, under Occlusion, press Show masks in the view. Update the add-on first, with the button above, and import the project again."),
-    ("A mask covers the wrong thing", "In Masking, change Order under Depth order. In Blender, change the layer's distance under Occlusion."),
+    ("Masks look wrong in Blender", "Press Fast or Rendered at the top of the VFX Studio tab. Does the tab say that the export is older? Press Export again. Projects from before version 0.3 need this once."),
+    ("Blender cannot find the studio", "Open VFX Studio once after installing it. It then tells the add-on where it is."),
+    ("This project is open in VFX Studio", "Building the scene and setting floor or size from Blender change the project. Close it in the app first, or do it there."),
+    ("The moving thing drifts", "Draw the box on a frame where it is large and completely visible. Is it carried or thrown? Choose It flies, falls or is carried."),
+    ("Objects jump when physics starts", "They overlap with something. Move them a little apart, then press Calculate physics again."),
+    ("A mask covers the wrong thing", "In Masking, change Order under Depth order. In Blender, change the layer's distance under Cut out and masks."),
     ("Masks or depth are slow", "Open System. It says whether AI runs on your graphics card. After a driver update, press Check the graphics card again. "
      "On a small laptop choose the Preview quality, and Every second frame for masks."),
     ("The scene has holes or bent surfaces", "Those places were seen from too few sides. Choose Detailed, or film more slowly around them."),
@@ -283,10 +312,10 @@ class HelpPage(Panel):
                  row(self.b_addon, button("Show the add-on file", lambda: win.export._addon(), icon="package-open"), None),
                  label("The button uses your newest Blender, 4.2 or later. For another one, choose Edit, Preferences, Add-ons, Install from Disk in Blender, "
                        "and pick the file that Show the add-on file opens.", "hint", wrap=True))
-        self.section("Masks in Blender")
-        self.add(label(MASKS, "label", wrap=True))
-        self.section("The reconstructed scene in Blender")
-        self.add(label(SCENE, "label", wrap=True))
+        for name, text in (("Colors of the dots, and correcting mistakes", DOTS), ("Moving things", MOVING), ("Videos with several shots", SHOTS), ("Physics in Blender", PHYSICS), ("People in front", CUT), ("Breaking the ground", BREAK),
+                           ("Light and shadows", LIGHT), ("Painting a building", PAINT), ("Masks in Blender", MASKS), ("The reconstructed scene in Blender", SCENE)):
+            self.section(name)
+            self.add(label(text, "label", wrap=True))
         self.section("Good to know about scenes")
         self.add(label(SCENE_TIPS, "label", wrap=True))
         self.section("When something goes wrong")

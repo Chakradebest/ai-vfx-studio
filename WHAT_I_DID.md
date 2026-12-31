@@ -99,3 +99,12 @@ I created a Git repository here, but committed nothing.
    the masks right after an import, and a mask has its own distance at every pixel instead of one for the whole object.
 2. **Names.** Pictures are now also recognized in enlarged parts, and a house between trees is no longer dissolved into them.
 3. **Moving cars** are found by comparing views, and left out of the model and its picture.
+
+## Seventh round: things that move, light, and Blender does it all
+
+1. **Why the masks still looked wrong:** Blender still had the old add-on and an old export. The app now updates the add-on by itself, and both warn about old exports.
+2. **Dots in the color of their object,** and *Correct an area* for wrong names.
+3. **Moving things:** their way and shape are solved like a second camera. Points slid at first, so every point is now compared again with key frames.
+4. **Blender:** physics with jelly, people who push things, breaking the ground, paint, objects placed with a click, light and shadows of the footage, and the finished video with sound.
+5. **From Blender alone:** it can ask the studio to track a video, with one scene for every shot.
+6. The light test found a mistake: shade is bluer than sunlight, so sunny and shaded road had been compared with different things.

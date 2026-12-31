@@ -177,7 +177,7 @@ def solve(p: Project, q: dict, ctx: JobContext) -> dict:
     entry.update(focal_px=meta["intrinsics"]["fx"], alignment=m.tolist(), scale_note=note["note"], metric=metric, floor=note["ground"])
     if not note["ground"] and meta["kind"] in ("free", "zoom"):
         ctx.warn("no_floor", "No floor was found in this shot, so the ground in Blender is only a guess.",
-                 "In Scene, pick three points on the ground and press Set as ground. Or use Place on footage in Blender.")
+                 "In Scene, pick three points on the ground and press Set as ground. Or press Set floor in Blender.")
     return {"tracks": tr, "solve": entry}
 
 

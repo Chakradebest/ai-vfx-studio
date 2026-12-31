@@ -96,6 +96,27 @@ clicks were tried on every surface of eight generated shots, four of them never 
 Right beside an edge the points alone cannot always tell which surface was meant. The add-on then says it is not certain. `tests/integration/test_placement.py`
 repeats this check on every system.
 
+## Version 0.3: moving things, light, people
+
+Measured on rendered clips of a courtyard whose truth is written next to them (`scripts/make_demo_clip.py`), and tested again on generated clips on every system (`tests/integration/test_moving.py`, `tests/unit/test_motion.py`).
+
+| What | Result |
+|---|---|
+| A crate that stands, slides 4.7 m, turns 86° and stands again, camera 3.5 to 5 m away | place: median 1.6 cm, largest 2.1 cm; turn: median 0.2°, largest 0.5° |
+| Its size, truly 0.95 × 0.65 × 0.60 m | 0.96 × 0.61 × 0.62 m |
+| Frames in which it stands still, truly 1 to 36 and 120 to 144 | 1 to 36 and 120 to 144, with exactly one place each |
+| A crate that never moves, marked as moving | moves 0.000 |
+| Jelly on the crate, simulated in Blender | stays within 1 cm of its place on it |
+| Direction of the sun from the picture alone, rendered courtyard | 3.9° off (across 0.3°, height 3.9°) |
+| Direction of the sun from the picture alone, drone clip, against its flight record | 10° off. The app uses the flight record there |
+| Brightness in the sun against shade, red, green, blue, truly 3.6, 2.8, 2.2 | 3.3, 3.2, 2.7 |
+| A walking figure, truly 1.77 m tall | 1.77 m; place: median 4 cm, 90% within 12 cm |
+| A roughly drawn box around the crate, four sizes | the same outline every time; before, three of four gave the floor |
+
+On the 4K drone clip a car was followed at a steady 73 to 74 km/h with 0.13 px error and measured as 1.9 × 3.7 × 1.8 m. Its true speed and size are not known. Marking it took about 70 s, the crate in the 6 second clip 37 to 57 s.
+
+**Not measured:** things that fly or are carried, in real footage; people in real footage; indoor light with several lamps, which is reduced to one direction.
+
 ## Version 0.2: speed
 
 One 92 second 4K clip (H.264, 100 Mbit/s, 2,755 frames, drone), on a laptop with an RTX 5080, whole jobs including decoding and saving:

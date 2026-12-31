@@ -3,8 +3,8 @@
 [![Test and build](https://github.com/Chakradebest/ai-vfx-studio/actions/workflows/build.yml/badge.svg)](https://github.com/Chakradebest/ai-vfx-studio/actions/workflows/build.yml)
 
 Turns a video into a 3D scene for Blender: solved camera, lens, object masks, depth, and a **3D model of the whole place in which every
-object is separate and named**. Real objects in the footage can cover your 3D objects at the right moments. Everything runs on your own
-computer, on any graphics card. Free and open source.
+object is separate and named**. Your 3D objects stand in the real place: covered by real things, lit by the real sun, casting shadows on real walls,
+riding on things that move and knocked over by them. Everything runs on your own computer, on any graphics card. Free and open source.
 
 ![A virtual object passes behind a real wall](docs/images/occlusion.jpg)
 
@@ -38,7 +38,7 @@ To run from source instead, see [Installation](docs/installation.md).
 
 ## Blender add-on
 
-In the studio, open **Export** and press **Install add-on in Blender**. Or download `vfx_tracking_studio-0.3.1.zip` from the release and use
+In the studio, open **Export** and press **Install add-on in Blender**. Or download `vfx_tracking_studio-0.4.0.zip` from the release and use
 Edit, Preferences, Add-ons, **Install from Disk**. It needs Blender 4.2 or later.
 
 ## Tutorial
@@ -54,7 +54,9 @@ Open **Help** in the app for a video with chapters, from a clip to the finished 
 4. **Masking**: click the object that should stand in front, press **Use this mask**, then **Propagate**.
 5. **Export**: press **Export**.
 6. In Blender, press N in the 3D view, open **VFX Studio**, choose **Import project** and select `scene.json`.
-7. Add your 3D objects and render. **Import the scene** in the same tab brings in the 3D model.
+7. Choose a shape, press **Add with a click** and click where it goes. Then **Match light and shadows**, and **Render video**.
+
+Or start in Blender: drag a video into the 3D view, and the studio does steps 1 to 5 in the background.
 
 Try it without footage: `examples/courtyard/scene/scene.json` in this repository is a finished export.
 

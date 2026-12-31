@@ -1599,7 +1599,7 @@ class VFXTS_PT_place(bpy.types.Panel):
         col.operator("vfxts.place", icon="SNAP_FACE", text="Move the selected object")
         if not context.scene.vfxts.floor:
             col.label(text="No floor was found in this shot.", icon="ERROR")
-            col.label(text="Always use Place on footage here.")
+            col.label(text="Press Set floor, under Floor and size.")
 
 
 class VFXTS_PT_occlusion(bpy.types.Panel):
