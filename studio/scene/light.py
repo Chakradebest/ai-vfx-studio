@@ -32,8 +32,8 @@ def lit(all_v: np.ndarray, v: np.ndarray, n: np.ndarray, d: np.ndarray, cell: fl
     p = np.stack([all_v @ a, all_v @ b], 1)
     lo = p.min(0) - 2 * cell
     size = np.ceil((p.max(0) - lo) / cell).astype(int) + 3
-    if size.prod() > 6e6:
-        cell *= float(np.sqrt(size.prod() / 6e6))
+    if size.prod() > 3e6:
+        cell *= float(np.sqrt(size.prod() / 3e6))
         size = np.ceil((p.max(0) - lo) / cell).astype(int) + 3
     top = np.full((size[1], size[0]), -1e30, np.float32)
     q = ((p - lo) / cell).astype(int)
@@ -70,7 +70,7 @@ def cut_off(v: np.ndarray, voxel: float, cameras: list[tuple]) -> np.ndarray:
     if not len(j):
         return np.zeros((0, 3))
     from scipy.spatial import cKDTree
-    p = v[j[:: max(1, len(j) // 20000)]]
+    p = v[j[:: max(1, len(j) // 12000)]]
     tops = cKDTree(v[:: max(1, len(v) // 400_000), :2]).query_ball_point(p[:, :2], 3 * voxel)
     z = v[:: max(1, len(v) // 400_000), 2]
     return p[np.array([len(q) == 0 or z[q].max() < h + 4 * voxel for q, h in zip(tops, p[:, 2])])]
@@ -95,7 +95,7 @@ def estimate(a: dict, meta: dict, ctx: JobContext | None = None, cut: np.ndarray
     rng = np.random.default_rng(0)
 
 
-    pick = rng.choice(ok, min(30_000, len(ok)), replace=False)
+    pick = rng.choice(ok, min(45_000, len(ok)), replace=False)
     # Normals of single small triangles are rough; the average of the neighbourhood says how the surface lies.
     vn = np.zeros_like(v)
     for k in range(3):
@@ -142,7 +142,7 @@ def estimate(a: dict, meta: dict, ctx: JobContext | None = None, cut: np.ndarray
         return float((x * q).sum() / on.sum() / max(s, 0.05)) / float(np.sqrt((q * q).sum() / on.sum()) + 1e-9)
 
     exact = False
-    ds = _directions(260)
+    ds = _directions(200)
     r = np.empty(len(ds))
     for i, d in enumerate(ds):
         if i % 20 == 0:

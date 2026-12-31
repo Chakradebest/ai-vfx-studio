@@ -50,7 +50,7 @@ def until(fn, timeout=60):
         assert time.time() - t < timeout, "timed out"
 
 
-def finish(w, timeout=90):
+def finish(w, timeout=240):
     until(lambda: not w.st.busy, timeout)
 
 

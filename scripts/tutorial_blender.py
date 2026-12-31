@@ -11,7 +11,7 @@ from bpy_extras import view3d_utils
 addon_dir, scene_dir, out = sys.argv[sys.argv.index("--") + 1:]
 sys.path.insert(0, addon_dir)
 import vfx_tracking_studio as addon  # noqa: E402
-from vfx_tracking_studio import exchange, importer  # noqa: E402
+from vfx_tracking_studio import extras, importer, moves  # noqa: E402
 
 addon.register()
 bpy.context.preferences.view.show_splash = False
@@ -48,12 +48,6 @@ def panel():
     places["tab"] = [ui.x + ui.width - 10, win.height - (ui.y + ui.height - 215)]
     ui.active_panel_category = "VFX Studio"
     ui.tag_redraw()
-
-
-def second():
-    win, _, _, ui = view()
-    places["import"] = [ui.x + ui.width * 0.45, win.height - (ui.y + ui.height - 47)]
-    picture("2_panel")
 
 
 def load():
@@ -96,85 +90,127 @@ def spot(x, y):
     return eye, at - eye, [region.x + p.x, win.height - (region.y + p.y)]
 
 
+def window():
+    return bpy.context.temp_override(**dict(zip(("window", "area", "region"), view()[:3])))
+
+
 def add():
-    bpy.ops.mesh.primitive_monkey_add(size=1)
-    ob = bpy.context.object
-    bpy.ops.object.shade_smooth()
-    ob.modifiers.new("Subdivision", "SUBSURF").render_levels = 2
-    ob.data.materials.append(material("Orange", (0.8, 0.15, 0.02)))
-    ob.scale = (0.85, 0.85, 0.85)
+    """What Add with a click does, with the monkey head."""
+    global head
+    sc = bpy.context.scene
+    sc.vfxts.add_kind = "MONKEY"
+    with window():
+        head = extras.add(bpy.context, "MONKEY")
+    for q in bpy.context.selected_objects:
+        q.select_set(False)
+    head.select_set(True)
+    bpy.context.view_layer.objects.active = head
+    head.modifiers.new("Subdivision", "SUBSURF").render_levels = 2
+    head.data.materials.clear()
+    head.data.materials.append(material("Orange", (0.8, 0.15, 0.02)))
     eye, way, _ = spot(0.55, 0.2)
-    ob.location = eye + way.normalized() * 3.5
-    win, _, _, ui = view()
-    places["place"] = [ui.x + ui.width * 0.45, win.height - (ui.y + ui.height - 159)]
-    places["shadow"] = [ui.x + ui.width * 0.45, win.height - (ui.y + ui.height - 186)]
-    places["model"] = [ui.x + ui.width * 0.45, win.height - (ui.y + ui.height - 240)]
+    head.location = eye + way.normalized() * 3.5
 
 
 def put():
-    """What a click with Place on footage does. Nothing here is animated."""
+    """What the click does. Nothing here is animated."""
     eye, way, places["spot"] = spot(0.15, 0.615)
-    ob = bpy.context.object
-    print("PLACED", importer.place(bpy.context, ob, eye, way), [round(v, 3) for v in ob.location])
-    importer.shadow_floor(bpy.context, exchange.load(scene_dir)[0], ob)
+    print("PLACED", importer.place(bpy.context, head, eye, way), [round(v, 3) for v in head.location])
 
 
-def behind(on):
-    """The frame on which the pillar hides most of the head, with and without the live masks."""
+def behind():
+    """The frame on which the pillar hides most of the head."""
+    bpy.context.scene.frame_set(BEHIND)
+
+
+def lit():
+    with window():
+        print(bpy.ops.vfxts.match_light())
+        bpy.context.scene.cycles.preview_samples = 64
+        bpy.ops.vfxts.view(what="RENDER")
+
+
+def ride():
+    """A jelly over the moving crate, and a lamp in its way."""
+    from mathutils import Vector
     sc = bpy.context.scene
-    sc.frame_set(BEHIND)
-    if not on:
-        with bpy.context.temp_override(**dict(zip(("window", "area", "region"), view()[:3]))):
-            bpy.ops.vfxts.live_masks()
-            view()[1].spaces.active.shading.type = "MATERIAL"  # the same look, only without masks
-    else:
-        addon.live(bpy.context)
+    box = moves.objects(sc)[0]
+    sc.frame_set(1)
+    bpy.context.view_layer.update()
+    top = max(c[2] for c in box.bound_box)
+    m = box.matrix_world.copy()
+    with window():
+        bpy.ops.vfxts.view(what="FAST")
+        bpy.ops.mesh.primitive_ico_sphere_add(radius=0.2, subdivisions=5, location=m @ Vector((0, 0, top + 0.5)))
+        jelly = bpy.context.object
+        bpy.ops.object.shade_smooth()
+        jelly.name = "Jelly"
+        red = material("Jelly", (0.85, 0.04, 0.1))
+        red.node_tree.nodes["Principled BSDF"].inputs["Transmission Weight"].default_value = 0.85
+        red.node_tree.nodes["Principled BSDF"].inputs["Roughness"].default_value = 0.08
+        jelly.data.materials.append(red)
+        jelly.vfxts_physics.kind = "JELLY"
+        sc.frame_set(80)
+        a = box.matrix_world.translation.copy()
+        sc.frame_set(86)
+        d = (box.matrix_world.translation - a).normalized()
+        p = a + d * 0.95
+        brass, shade = material("Brass", (0.8, 0.6, 0.25)), material("Shade", (0.95, 0.9, 0.75))
+        brass.node_tree.nodes["Principled BSDF"].inputs["Metallic"].default_value = 1
+        parts = []
+        for f, kw, z, mat in ((bpy.ops.mesh.primitive_cylinder_add, {"radius": 0.13, "depth": 0.04}, 0.02, brass), (bpy.ops.mesh.primitive_cylinder_add, {"radius": 0.018, "depth": 0.9}, 0.48, brass),
+                              (bpy.ops.mesh.primitive_cone_add, {"radius1": 0.17, "radius2": 0.09, "depth": 0.24}, 0.98, shade)):
+            f(location=(p.x, p.y, z), vertices=48, **kw)
+            bpy.context.object.data.materials.append(mat)
+            parts.append(bpy.context.object)
+        for o in parts:
+            o.select_set(True)
+        bpy.context.view_layer.objects.active = parts[0]
+        bpy.ops.object.join()
+        parts[0].name = "Lamp"
+        sc.frame_set(1)
+        for o in bpy.context.selected_objects:
+            o.select_set(False)
+        jelly.select_set(True)
+        bpy.context.view_layer.objects.active = jelly
 
 
-def finish():
-    sc = bpy.context.scene
-    head = bpy.context.object
-    bpy.ops.mesh.primitive_uv_sphere_add(radius=0.17, segments=48, ring_count=24)
-    ball = bpy.context.object
-    bpy.ops.object.shade_smooth()
-    ball.data.materials.append(material("Blue", (0.02, 0.16, 0.8)))
-    sc.frame_set((sc.frame_start + sc.frame_end) // 2)
-    eye, way, _ = spot(0.36, 0.80)
-    print("PLACED", importer.place(bpy.context, ball, eye, way), [round(v, 3) for v in ball.location])
-    importer.shadow_floor(bpy.context, exchange.load(scene_dir)[0], ball)
-    assert head.animation_data is None and ball.animation_data is None
-    sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
-    sun.data.energy, sun.data.angle, sun.data.color, sun.rotation_euler = 4.2, 0.02, (1, 0.93, 0.82), (0.75, 0.12, 0.65)
-    sc.collection.objects.link(sun)
-    sc.world = sc.world or bpy.data.worlds.new("World")
-    sc.world.use_nodes = True
-    n = sc.world.node_tree.nodes["Background"]
-    n.inputs[0].default_value, n.inputs[1].default_value = (0.5, 0.66, 0.9, 1), 0.75
+def calculate():
+    head.vfxts_physics.kind = "FIXED"
+    with window():
+        print(bpy.ops.vfxts.physics())
+    bpy.context.scene.frame_set(74)
+    assert head.animation_data is None
 
 
 def save():
     bpy.ops.wm.save_as_mainfile(filepath=os.path.join(out, "shot.blend"))
 
 
-def scene():
-    win, area, region, _ = view()
-    with bpy.context.temp_override(window=win, area=area, region=region):
-        bpy.ops.vfxts.import_part(part="MODEL")
-    bpy.context.scene.vfxts.model_mode = "MODEL"
-    look(0)
-
-
 def look(k):
-    """Four ways to look at the reconstructed scene."""
+    """The reconstructed scene from outside."""
     from mathutils import Euler, Vector
+    sc = bpy.context.scene
+    if k == 0:
+        with window():
+            bpy.ops.vfxts.view(what="SCENE")
+    if k == 3:
+        sc.vfxts.surfaces = "OBJECT"
     _, area, _, _ = view()
     s = area.spaces.active
-    s.shading.type, s.overlay.show_overlays = "MATERIAL", k == 0
+    s.overlay.show_overlays = False
     r = s.region_3d
     r.view_perspective = "PERSP"
-    r.view_location = Vector(((0, 1.5, 0.8), (0, 1.5, 0.6), (-1.5, 1.0, 0.5), (1.5, 1.5, 0.5))[k])
-    r.view_distance = (15, 13, 9, 8)[k]
-    r.view_rotation = Euler(((1.05, 0, 0), (0.75, 0, 0.6), (1.2, 0, -0.75), (1.32, 0, 0.45))[k]).to_quaternion()
+    r.view_location = Vector(((0, 0.3, 0.8), (0, 0.3, 0.6), (-1.5, -1.0, 0.5), (0.5, 0, 0.5))[k])
+    r.view_distance = (15, 13, 9, 13)[k]
+    r.view_rotation = Euler(((1.05, 0, 0), (0.75, 0, 0.6), (1.2, 0, -0.75), (0.95, 0, 0.35))[k]).to_quaternion()
+
+
+def back():
+    bpy.context.scene.vfxts.surfaces = "TEXTURE"
+    view()[1].spaces.active.overlay.show_overlays = True
+    with window():
+        bpy.ops.vfxts.view(what="FAST")
 
 
 def notes():
@@ -182,10 +218,14 @@ def notes():
         json.dump(places, f)
 
 
-STEPS = [empty, first, panel, lambda: None, second, load, lambda: picture("3_imported"), camera, lambda: picture("4_camera"), add, lambda: None,
-         lambda: picture("5_added"), put, lambda: None, lambda: picture("6_placed"), lambda: behind(True), lambda: None, lambda: picture("6_behind"), lambda: behind(False), lambda: None, lambda: picture("6_nomask"),
-         lambda: behind(True), finish, save, scene, lambda: None, lambda: None, lambda: picture("7_model"),
-         *[f for k in (1, 2, 3) for f in (lambda k=k: look(k), lambda: None, lambda k=k: picture(f"8_model{k}"))], notes]
+def shot(name):
+    return [lambda: None, lambda: picture(name)]
+
+
+STEPS = [empty, first, panel, lambda: None, lambda: picture("2_panel"), load, *shot("3_imported"), camera, *shot("4_camera"), add, *shot("5_added"), put, *shot("6_placed"), behind, *shot("6_behind"),
+         camera, lit, *[lambda: None] * 8, lambda: picture("7_light"), ride, *shot("8_ready"), calculate, *shot("8_physics"), back, save,
+         *[f for k in range(4) for f in (lambda k=k: look(k), lambda: None, lambda k=k: picture(f"9_model{k}"))], notes]
+head = None
 
 
 def run():

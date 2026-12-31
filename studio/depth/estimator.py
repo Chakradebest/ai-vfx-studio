@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import functools
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -32,7 +31,6 @@ def prepare(rgb: np.ndarray) -> np.ndarray:
     return np.ascontiguousarray(((rgb.astype(np.float32) - MEAN) / STD).transpose(0, 3, 1, 2))
 
 
-@functools.lru_cache(maxsize=2)  # preparing it takes the graphics driver seconds, sometimes much longer
 def open_model(model_id: str, w: int, h: int, batch: int) -> Graph:
     """The depth model for one picture size. Whether the graphics card works for it is checked once, on a small picture."""
     f = require(model_id) / "model.onnx"

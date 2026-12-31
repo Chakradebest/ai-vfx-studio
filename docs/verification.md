@@ -107,9 +107,9 @@ Measured on rendered clips of a courtyard whose truth is written next to them (`
 | Frames in which it stands still, truly 1 to 36 and 120 to 144 | 1 to 36 and 120 to 144, with exactly one place each |
 | A crate that never moves, marked as moving | moves 0.000 |
 | Jelly on the crate, simulated in Blender | stays within 1 cm of its place on it |
-| Direction of the sun from the picture alone, rendered courtyard | 3.9° off (across 0.3°, height 3.9°) |
+| Direction of the sun from the picture alone, rendered courtyard | 4 to 6° off in repeated builds, nearly all of it in the height of the sun |
 | Direction of the sun from the picture alone, drone clip, against its flight record | 10° off. The app uses the flight record there |
-| Brightness in the sun against shade, red, green, blue, truly 3.6, 2.8, 2.2 | 3.3, 3.2, 2.7 |
+| Brightness in the sun against shade, red, green, blue, truly 3.6, 2.8, 2.2 | 3.2 to 3.3, 2.9 to 3.2, 2.4 to 2.7 |
 | A walking figure, truly 1.77 m tall | 1.77 m; place: median 4 cm, 90% within 12 cm |
 | A roughly drawn box around the crate, four sizes | the same outline every time; before, three of four gave the floor |
 

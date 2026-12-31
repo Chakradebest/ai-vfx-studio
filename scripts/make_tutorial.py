@@ -3,6 +3,7 @@
     uv run python scripts/make_tutorial.py app <work folder>       drives the app and records it
     uv run python scripts/make_tutorial.py blender <work folder>   opens Blender for some seconds and takes pictures of the steps
     blender -b <work folder>/shots/shot.blend --python scripts/tutorial_render.py -- <work folder>/shots/render
+    blender -b <work folder>/shots/walker.blend --python scripts/tutorial_render.py -- <work folder>/shots/walker
     uv run python scripts/make_tutorial.py join <work folder>      puts everything together
 
 Everything shown is what the programs really do. Only waiting is shortened, and the captions say so.
@@ -158,12 +159,15 @@ def record_app() -> None:
 
     def wait(speed: int) -> None:
         """Record a running job, ``speed`` times as fast."""
+        failed = []
+        st.jobFinished.connect(lambda job, e: failed.append(e.get("message")) if e["type"] == "error" else None)
         while st.busy:
             t = time.perf_counter()
             grab()
             while st.busy and time.perf_counter() - t < speed / FPS:
                 app.processEvents()
                 time.sleep(0.004)
+        assert not failed, failed
         film.sound("done")
 
     def reveal(panel, widget) -> None:
@@ -213,10 +217,27 @@ def record_app() -> None:
                 app.processEvents()
             grab()
 
+    def drag(a: tuple, b: tuple, after: float = 0.4) -> None:
+        """Draw a box in the footage, from and to places in the picture, 0 to 1."""
+        r = w.viewer._rect()
+        p, q = (QPoint(int(r.x() + r.width() * x), int(r.y() + r.height() * y)) for x, y in (a, b))
+        glide(QPointF(w.viewer.mapTo(w, p)))
+        film.ripple = 0
+        film.sound("press")
+        QTest.mousePress(w.viewer, Qt.LeftButton, pos=p)
+        for i in range(24):
+            k = ease((i + 1) / 24)
+            at = QPoint(int(p.x() + (q.x() - p.x()) * k), int(p.y() + (q.y() - p.y()) * k))
+            film.pointer = QPointF(w.viewer.mapTo(w, at))
+            QTest.mouseMove(w.viewer, at)
+            grab()
+        QTest.mouseRelease(w.viewer, Qt.LeftButton, pos=q)
+        hold(after)
+
     film.show_pointer = False
     film.chapter("What it does")
     film.say("VFX Studio, step by step", "From a video to a finished shot in Blender. Use the chapters below the video to jump.")
-    pic = card("How to use VFX Studio", ["Track the camera, rebuild the scene, mask what stands in front,", "and put your own 3D objects into the shot"])
+    pic = card("How to use VFX Studio", ["Track the camera, rebuild the place, follow what moves,", "and put your own 3D objects into the shot"])
     film.sound("open")
     for _ in range(int(4.5 * FPS)):
         film.frame(pic)
@@ -240,7 +261,7 @@ def record_app() -> None:
     film.ripple = 0
     film.sound("press")
     hold(1.2)
-    w.create(ROOT / "examples/plaza/plaza.mp4", WORK)  # what the two file dialogs would do
+    w.create(ROOT / "examples/plaza/crate.mp4", WORK)  # what the two file dialogs would do
     wait(4)
     while w.viewer.img is None:
         grab()
@@ -284,17 +305,44 @@ def record_app() -> None:
         click(w.viewer, *at(x, y), sound="select", after=0.12)
     w.viewer._finish_region()
     hold(2.2)
-    film.say("When tracking is not good", "Nothing moves in this clip, so we take it back with Ctrl+Z.")
+    film.say("When tracking is not good", "This clip does not need it, so we take it back with Ctrl+Z.")
     st.undo()
     film.sound("off")
     hold(1.8)
 
-    film.chapter("Build the 3D scene")
+    film.chapter("The scene page")
     s = w.panels["scene"]
     st.set_frame(72)
     film.say("3. Build the 3D scene", "Scene shows the camera path and the tracked points in 3D.")
     page("scene")
-    turn(2.8, -0.5)
+    turn(2.4, -0.5)
+    film.chapter("Colors of the dots")
+    film.say("Colors of the dots", "Press Footage. Every dot has the color of what it lies on: orange for the floor, blue for walls and buildings.")
+    click(w.stage.view_tools.buttons["footage"], after=2.2)
+    film.say("Colors of the dots", "Trees and bushes are green, cars are red, and everything else has a color of its own.")
+    through(72, 128)
+    film.chapter("Things that move")
+    film.say("Things that move", "One crate in this clip slides over the floor. Press Mark a moving thing.")
+    st.set_frame(0)
+    while w.viewer.shown != 0:
+        app.processEvents()
+    reveal(s, s.b_move)
+    click(s.b_move, after=0.6)
+    film.say("Things that move", "Drag a box around it. It need not be exact.")
+    drag((0.49, 0.55), (0.72, 0.86))
+    film.say("Things that move", "The app follows it through the clip, solves how it moves in space, and measures its shape. Sped up.")
+    wait(12)
+    film.say("Things that move", "Done. The red box fits the crate on every frame. You see its size, its way and how exact that is.")
+    through(0, 143)
+    glide(place(s.move_fact, 0.4, 0.5))
+    hold(2.6)
+    film.say("Things that move", "Cars and boxes work well. For people, use a mask or Cut out in Blender.")
+    hold(2.4)
+
+    film.chapter("Build the 3D scene")
+    st.set_frame(72)
+    click(w.stage.view_tools.buttons["points"], after=0.4)
+    reveal(s, s.build)
     film.say("3. Build the 3D scene", "Press Build scene. The app measures everything the camera saw and names it. Sped up.")
     click(s.build, after=0)
     wait(22)
@@ -315,6 +363,23 @@ def record_app() -> None:
     s._fill()
     pick("Pillar")
     hold(2.4)
+    film.chapter("Correct what was recognized wrongly")
+    film.say("Correct a mistake", "These crates were taken for something else. Press Correct an area and drag a box around them.")
+    reveal(s, s.b_fix)
+    click(s.b_fix, after=0.5)
+    st.set_frame(0)
+    while w.viewer.shown != 0:
+        app.processEvents()
+    hold(0.6)
+    ask, s._ask_kind = s._ask_kind, lambda: "box"  # the menu is a window of its own, which cannot be recorded here
+    drag((0.46, 0.36), (0.65, 0.63), after=0)
+    film.say("Correct a mistake", "A menu asks what it is. We choose Box. Look again, more closely, lets the app decide itself.")
+    wait(3)
+    s._ask_kind = ask
+    film.say("Correct a mistake", "Now their dots have the color of boxes. The correction holds for the whole scene, not only for this frame.")
+    hold(3.8)
+    click(w.stage.view_tools.buttons["model"], after=0.5)
+
     film.chapter("The map")
     film.say("4. The map", "Map shows everything from above: where each object stands, how large it is, and the way of the camera.")
     click(w.stage.view_tools.buttons["map"], after=4.0)
@@ -372,7 +437,7 @@ def record_app() -> None:
     wait(3)
     hold(2.4)
     film.chapter("Install the Blender add-on")
-    film.say("9. Install the Blender add-on", "Close Blender and press Install add-on in Blender. Do this once, and again after an update of this app.")
+    film.say("9. Install the Blender add-on", "Close Blender and press Install add-on in Blender. Do this once. Later the app keeps it up to date by itself.")
     reveal(w.export, w.export.b_addon)
     glide(place(w.export.b_addon))
     film.ripple = 0
@@ -409,6 +474,41 @@ def record_blender() -> None:
     subprocess.run([str(exe), "--factory-startup", "--window-geometry", "60", "60", str(W), str(H), "--python", str(ROOT / "scripts/tutorial_blender.py"), "--",
                     str(ROOT / "blender_addon"), (WORK / "target.txt").read_text(), str(WORK / "shots")], check=True, env=env, timeout=300)
     print(sorted(p.name for p in (WORK / "shots").iterdir()))
+    walker(exe)
+
+
+def walker(exe) -> None:
+    """The second shot: tracked, built and cut out by the same jobs Blender would ask for."""
+    import math
+
+    from studio.jobs.context import JobContext
+    from studio.jobs.remote import JOBS as MORE
+    from studio.storage.project import Project
+    src = WORK / "walker.mp4"
+    shutil.copyfile(ROOT / "examples/plaza/walker.mp4", src)
+    d = MORE["track_video"](None, {"video": str(src), "map": True}, JobContext())
+    scene = d["scenes"][0]["path"]
+    p = Project.open(d["project"])
+    target = str(Path(scene).parent)
+    MORE["cut_out"](p, {"frame": 75, "points": [[0.375, 0.5, 1]], "target": target}, JobContext())
+    pillar = MORE["cut_out"](p, {"frame": 20, "points": [[0.86, 0.35, 1]], "name": "Pillar", "target": target}, JobContext())["layer"]["id"]
+    img = QImage(1600, 800, QImage.Format_RGB888)
+    img.fill(QColor("#F2A03D"))
+    q = QPainter(img)
+    q.setRenderHint(QPainter.Antialiasing)
+    q.setPen(Qt.NoPen)
+    for k, tone in enumerate(("#E4572E", "#17868C", "#0E4D64")):
+        q.setBrush(QColor(tone))
+        q.drawPolygon(QPolygonF([QPointF(0, 800), *[QPointF(x, 430 + 120 * k + 50 * math.sin(x / 1600 * 2 * math.pi * 3 + k)) for x in range(0, 1601, 10)], QPointF(1600, 800)]))
+    q.setBrush(QColor("#FFF3D6"))
+    for x in (270, 800, 1330):
+        q.drawEllipse(QPointF(x, 210), 105, 105)
+    q.end()
+    img.save(str(WORK / "paint.png"))
+    env = {**os.environ, "BLENDER_USER_RESOURCES": str(WORK / "blender_user")}
+    env.pop("QT_QPA_PLATFORM", None)
+    subprocess.run([str(exe), "-b", "--factory-startup", "--python-exit-code", "3", "--python", str(ROOT / "scripts/tutorial_walker.py"), "--", str(ROOT / "blender_addon"), scene, str(WORK / "paint.png"), pillar,
+                    str(WORK / "shots/walker.blend")], check=True, env=env, timeout=400)
 
 
 def join() -> None:
@@ -451,71 +551,110 @@ def join() -> None:
     press()
     hold(b, 1.6)
     c = still("3_imported")
-    film.say("10. Import in Blender", "Camera, footage and mask are there, already lined up. You look through the solved camera.")
+    film.say("10. Import in Blender", "Camera, footage, masks and the moving crate are there, already lined up. You look through the solved camera.")
     film.sound("done")
     hold(c, 4.2)
-    film.chapter("Place your 3D object")
-    d = still("4_camera")
-    film.say("11. Place your 3D object", "Numpad 0 leaves the solved camera and returns to it. Objects are placed while looking through it.")
-    film.sound("select", 6)
-    hold(d, 2.8)
-    e = still("5_added")
-    film.say("11. Place your 3D object", "Add an object with Shift+A. It appears somewhere in the scene, not yet where it belongs.")
-    film.sound("select", 7)
-    hold(e, 3.2)
-    film.say("11. Place your 3D object", "Press Place on footage, then click the spot where it should stand.")
-    glide(e, where["place"])
+    film.chapter("Everything from Blender")
+    film.say("Everything from Blender", "You can also start here: drag a video into this view, or press Track a video. The studio works in the background.")
+    glide(b, where["track"])
     press()
-    hold(e, 0.9)
+    hold(b, 4.0)
+    film.say("Everything from Blender", "Videos with cuts work too. Every shot gets its own scene, and Whole video plays them all.")
+    hold(b, 3.6)
+
+    film.chapter("Add objects with a click")
+    d = still("4_camera")
+    film.say("11. Add objects with a click", "Choose a shape, text or your own model, and press Add with a click.")
+    glide(d, where["add"])
+    press()
+    hold(d, 1.6)
+    e = still("5_added")
+    film.say("11. Add objects with a click", "The object follows the mouse over the real surfaces. The wheel changes its size. Click where it should stand.")
+    film.sound("select", 7)
     glide(e, where["spot"])
     press()
     f1 = still("6_placed")
-    film.say("11. Place your 3D object", "It now stands on the real floor there, at the right distance. That is what keeps it locked.")
+    film.say("11. Add objects with a click", "It stands on the real floor, at the right distance. That is what keeps it locked. On a wall it hangs flat.")
     film.sound("done")
-    hold(f1, 3.8)
-    film.say("11. Place your 3D object", "Add shadow on the ground makes it belong to the scene. Turn your light until the shadows match.")
-    glide(f1, where["shadow"])
-    press()
-    hold(f1, 2.8)
+    hold(f1, 4.4)
     film.chapter("Masks in Blender")
-    film.say("Masks in Blender", "On this frame the pillar stands in front, and its mask hides the head. Only the outline of the selection is left.")
+    film.say("Masks in Blender", "On this frame the pillar stands in front, and its mask hides the head. That works in every view through the camera.")
     film.sound("select", 6)
     hold(still("6_behind"), 5.0)
-    film.say("Masks in Blender", "Show masks in the view, under Occlusion, is switched off here: now the head is drawn over the pillar.")
-    film.sound("off")
-    hold(still("6_nomask"), 5.0)
-    film.say("Masks in Blender", "Switched on again. Turn it off when playback is slow. Renders always use the masks.")
-    film.sound("select", 6)
-    hold(still("6_behind"), 4.0)
-    film.chapter("The scene in Blender")
-    film.say("12. The reconstructed scene", "Want the whole place in Blender? Press Import the scene. Every object is its own mesh.")
-    glide(f1, where["model"])
+
+    film.chapter("Light and shadows")
+    film.say("12. Light and shadows", "Press Match light and shadows. The sun is put where it stood while filming, found from the shadows in the footage.")
+    glide(f1, where["light"])
     press()
-    hold(f1, 0.8)
-    g = still("7_model")
+    hold(f1, 1.4)
+    g = still("7_light")
     film.sound("done")
+    film.say("12. Light and shadows", "Rendered shows the result: the shadow falls on the real floor, and the light has the colors of the place.")
+    hold(g, 5.0)
+    film.say("12. Light and shadows", "Not quite right? Press Turn the sun: the end of the shadow follows the mouse. Sunny and Cloudy change the weather.")
+    glide(g, where["sun"])
     hold(g, 3.6)
-    film.say("12. The reconstructed scene", "Now you can film it from anywhere, move things, or change the light.")
-    for i in range(1, 4):
-        hold(still(f"8_model{i}"), 1.5)
-    film.say("12. The reconstructed scene", "In renders it can also stay invisible and only catch shadows, or hide what is behind it.")
-    hold(still("8_model3"), 4.0)
+
+    film.chapter("Moving things and physics")
+    q = still("8_ready")
+    film.say("13. Moving things and physics", "The crate from the footage is a real object now. We put a jelly above it and a lamp in its way.")
+    hold(q, 4.4)
+    film.say("13. Moving things and physics", "Under Physics, say what each object is: solid, jelly or fixed. Weight and bounce are there too.")
+    glide(q, where["kind"])
+    hold(q, 3.0)
+    film.say("13. Moving things and physics", "Press Calculate physics.")
+    glide(q, where["physics"])
+    press()
+    hold(q, 0.9)
+    film.sound("done")
+    hold(still("8_physics"), 2.4)
+    film.say("13. Moving things and physics", "Not marked in the app? Mark a moving thing is here as well: press it and drag a box, right in Blender.")
+    glide(still("8_physics"), where["mark"])
+    hold(still("8_physics"), 3.4)
+
     film.chapter("The result")
     film.show_pointer = False
-    frames = sorted((shots / "render").glob("*.png"))
 
-    def play(files: list) -> None:
+    def play(folder: str, first: int = 0) -> None:
         shown = 0.0
-        for k, f in enumerate(files):
+        for k, f in enumerate(sorted((shots / folder).glob("*.png"))[first:]):
             img = QImage(str(f)).scaled(W, H, Qt.KeepAspectRatio, Qt.SmoothTransformation)
             while shown < (k + 1) / 24:  # the clip has 24 pictures a second
                 film.frame(img)
                 shown += 1 / FPS
 
-    film.say("13. Render", "F12 renders one frame, Ctrl+F12 the whole shot. Neither object moves here. Only the camera does.")
-    play(frames)
-    film.say("13. Render", "Watch the feet on the floor tiles, and the pillar hiding the orange head at the right moment.")
-    play(frames)
+    film.say("The result", "The jelly lands on the real crate and rides along. The crate pushes the lamp until it falls.")
+    play("render")
+    film.say("The result", "The head never moves; only the camera does. Watch the pillar cover it, and the shadows on the real floor.")
+    play("render")
+    film.show_pointer = True
+
+    film.chapter("Walk around in the scene")
+    film.say("14. The reconstructed place", "3D scene leaves the camera. Here is the whole place as separate objects, to look at from every side.")
+    film.sound("select", 6)
+    for i in range(3):
+        hold(still(f"9_model{i}"), 2.0)
+    film.say("14. The reconstructed place", "By kind colors it like the dots: blue walls, orange floor, green plants. Your objects stand on and behind all of it.")
+    hold(still("9_model3"), 4.6)
+
+    film.chapter("People, breaking the ground, paint")
+    film.show_pointer = False
+    pic = card("More tools in Blender", ["Cut out: click on a person. Your objects go behind, and they push what is in their way.", "Break the ground: click where a steel ball should hit, at the frame you are on.",
+                                         "Paint: select a building, choose a picture. It goes all the way round."])
+    film.sound("open")
+    film.say("15. More tools", "All three are used in the next shot, together with a sign that was hung on the wall with one click.")
+    hold(pic, 7.5)
+    film.say("15. More tools", "The person is real. The pins, the sign, the painted pillar, the ball and the broken floor are 3D.")
+    play("walker")
+    film.say("15. More tools", "Once more. The pieces carry the real picture of the floor.")
+    play("walker")
+    film.show_pointer = True
+
+    film.chapter("Render the video")
+    film.say("16. Render the video", "Press Render video. You get an mp4 with the original sound, next to your footage. Nothing is ever overwritten.")
+    glide(f1, where["render"])
+    press()
+    hold(f1, 4.4)
     film.chapter("Tips for filming")
     film.say("Tips for filming", "These matter more than any setting.")
     pic = card("Tips for filming", ["Move sideways or around things. Do not only turn on the spot.", "Avoid motion blur: use a short exposure time and enough light.", "Keep the zoom fixed, and still things in the picture."])

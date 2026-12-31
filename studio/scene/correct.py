@@ -241,6 +241,8 @@ def nearest_objects(xyz: np.ndarray, a: dict, meta: dict) -> np.ndarray:
 
 def name_points(info: dict, solve: Solve, rgb_of, ctx: JobContext, name: objects.Labeller, looks: int = 8) -> np.ndarray:
     """What the solved points lie on, before there is a model of the scene: a group number per point, or -1."""
+    if not name.g.gpu:  # several seconds a picture on a processor
+        looks = min(looks, 3)
     votes = np.zeros((len(solve.xyz), len(objects.GROUPS)), np.float32)
     w, h = info["width"], info["height"]
     for n, i in enumerate(np.unique(np.linspace(0, len(solve.frames) - 1, looks + 2)[1:-1].astype(int))):

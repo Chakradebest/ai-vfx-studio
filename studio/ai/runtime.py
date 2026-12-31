@@ -11,6 +11,7 @@ import json
 import logging
 import os
 import sys
+import threading
 import time
 from pathlib import Path
 
@@ -78,6 +79,10 @@ def _verdicts() -> dict:
         return {}
 
 
+_open_models: dict = {}
+_opening = threading.Lock()
+
+
 class Graph:
     """One model file. Results named in ``keep`` stay on the graphics card and can be given to the next call as they are."""
 
@@ -91,6 +96,19 @@ class Graph:
         self.device = "dml" if self.gpu == "DmlExecutionProvider" else "cpu"
 
     def _open(self, p: str | None):
+        """A model that is open on the graphics card stays open until the program ends, and everybody shares it.
+
+        Closing one while results of another are still on the card can crash the driver, and opening one again takes seconds.
+        """
+        if p is None:
+            return self._new(p)
+        key = str(self.path), tuple(sorted(self.sizes.items())), p
+        with _opening:
+            if key not in _open_models:
+                _open_models[key] = self._new(p)
+            return _open_models[key]
+
+    def _new(self, p: str | None):
         o = self.ort.SessionOptions()
         o.log_severity_level = 3
         for k, v in self.sizes.items():
