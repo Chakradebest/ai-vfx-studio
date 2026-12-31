@@ -158,34 +158,53 @@ def _core(ob, soft):
             some = [_hull(p[of == k]) for k in big]
             if sum(h[1] for h in some) < 0.6 * whole[1]:
                 whole[0].free()
-                made, shape = some, "MESH"
+                made, shape = some, "COMPOUND"
             else:
                 for h in some:
                     h[0].free()
     volume = max(sum(h[1] for h in made), 1e-9)
     mid = sum(h[1] * h[2] for h in made) / volume
-    verts, faces = [], []
-    for bm, _, _ in made:
-        n = len(verts)
-        bm.verts.index_update()
-        verts += [tuple(np.array(v.co) - mid) for v in bm.verts]
-        faces += [tuple(n + v.index for v in f.verts) for f in bm.faces]
-        bm.free()
-    me = bpy.data.meshes.new(ob.name + " core")
-    me.from_pydata(verts, [], faces)
-    core = next((o for o in bpy.data.objects if o.get("vfxts_core") == ob.name), None)
-    if core is None:
-        core = bpy.data.objects.new(ob.name + " core", me)
-        core["vfxts_core"] = ob.name
-        ob.users_collection[0].objects.link(core)
-    else:
-        old, core.data = core.data, me
-        bpy.data.meshes.remove(old)
+    _drop_core(ob.name)
+    coll = ob.users_collection[0]
+
+    def solid(name, which):
+        verts, faces = [], []
+        for bm, _, _ in which:
+            n = len(verts)
+            bm.verts.index_update()
+            verts += [tuple(np.array(v.co) - mid) for v in bm.verts]
+            faces += [tuple(n + v.index for v in f.verts) for f in bm.faces]
+        me = bpy.data.meshes.new(name)
+        me.from_pydata(verts, [], faces)
+        o = bpy.data.objects.new(name, me)
+        o["vfxts_core"] = ob.name
+        coll.objects.link(o)
+        o.hide_render, o.display_type = True, "BOUNDS"
+        return o
+
+    core = solid(ob.name + " core", made)
     core.matrix_world = Matrix.Translation(Vector(mid))
-    core.hide_render = True
-    core.display_type = "BOUNDS"
     core["vfxts_volume"] = volume
+    bpy.context.view_layer.update()
+    if shape == "COMPOUND":  # one simple solid for every part, which hold together as one body
+        for k, h in enumerate(made):
+            o = solid("%s part %d" % (ob.name, k + 1), [h])
+            o["vfxts_part"] = True
+            o.parent = core
+        bpy.context.view_layer.update()
+        for o in core.children:
+            _body(o, "ACTIVE", "CONVEX_HULL", mass=0.1, margin=0.0)
+    for bm, _, _ in made:
+        bm.free()
     return core, shape
+
+
+def _drop_core(name):
+    for o in [o for o in bpy.data.objects if o.get("vfxts_core") == name]:
+        me = o.data
+        bpy.data.objects.remove(o)
+        if me.users == 0:
+            bpy.data.meshes.remove(me)
 
 
 SAG = 0.1  # how much of its height a jelly gives way where it stands
@@ -204,20 +223,18 @@ def clear(scene, forget=True):
     if w and w.point_cache.is_baked:
         with bpy.context.temp_override(scene=scene, point_cache=w.point_cache):
             bpy.ops.ptcache.free_bake()
+    for name in {o["vfxts_core"] for o in scene.objects if o.get("vfxts_core")}:
+        mine = bpy.data.objects.get(name)
+        if mine:
+            con = mine.constraints.get("VFX physics")
+            if con:
+                mine.constraints.remove(con)
+            _drop_keys(mine)
+            if "vfxts_start" in mine:
+                mine.matrix_world = Matrix(np.array(mine["vfxts_start"]).reshape(4, 4).tolist())
+        _drop_core(name)
     for o in list(scene.objects):
-        if o.get("vfxts_core"):
-            jelly = bpy.data.objects.get(o["vfxts_core"])
-            if jelly:
-                con = jelly.constraints.get("VFX physics")
-                if con:
-                    jelly.constraints.remove(con)
-                _drop_keys(jelly)
-                if "vfxts_start" in jelly:
-                    jelly.matrix_world = Matrix(np.array(jelly["vfxts_start"]).reshape(4, 4).tolist())
-            me = o.data
-            bpy.data.objects.remove(o)
-            bpy.data.meshes.remove(me)
-        elif o.rigid_body is not None and (o.get("vfxts_body") or importer.TAG in o or rubble.KEY in o):
+        if o.rigid_body is not None and (o.get("vfxts_body") or importer.TAG in o or rubble.KEY in o):
             with _visible(o):
                 bpy.ops.rigidbody.object_remove()
             o.pop("vfxts_body", None)
