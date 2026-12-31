@@ -180,6 +180,9 @@ def estimate(a: dict, meta: dict, ctx: JobContext | None = None, cut: np.ndarray
         sure = 1.0
     if ratio is None or ratio.mean() < 1.15 or sure < 0.08:
         return _unknown(color, lum) | {"to_sun": best.tolist(), "score": top}
+    most = _clear_sky(best[2])  # the air lets no more through, however dark a surface next to the sunny one is
+    if ratio.mean() > most:
+        ratio = ratio ** (np.log(most) / np.log(ratio.mean()))
     ratio = np.clip(ratio, 1.02, 14)
     sky = 1 / ratio
     sun = 1 - sky
@@ -188,6 +191,13 @@ def estimate(a: dict, meta: dict, ctx: JobContext | None = None, cut: np.ndarray
     return {"kind": "sun", "to_sun": best.tolist(), "elevation": elevation, "sure": sure, "score": top, "margin": margin, "source": "flight record" if exact else "picture",
             "ratio": ratio.tolist(),  # how much brighter level ground is in the sun, per color
             "sky": (level * sky).tolist(), "sun": (level * sun * np.pi / max(best[2], 0.12)).tolist(), "softness": 0.53}
+
+
+def _clear_sky(height: float) -> float:
+    """How much brighter level ground is in the sun than in the shade on the clearest day. height is the sine of the sun's elevation."""
+    height = max(height, 0.03)
+    direct = 1367 * 0.7 ** ((1 / height) ** 0.678) * height
+    return 1 + direct / (40 + 90 * height)
 
 
 def _contrast(p: np.ndarray, group: np.ndarray, color: np.ndarray, on: np.ndarray, off: np.ndarray, reach: float) -> np.ndarray | None:
@@ -202,17 +212,25 @@ def _contrast(p: np.ndarray, group: np.ndarray, color: np.ndarray, on: np.ndarra
         return None
     out, weight = [], []
     logs = np.log(np.maximum(color, 1e-4))
+    lum = logs @ np.array([0.2126, 0.7152, 0.0722])
     order = np.argsort(c, kind="stable")
     start, end = np.searchsorted(c[order], use), np.searchsorted(c[order], use, side="right")
     for s, e in zip(start, end):
         j = order[s:e]
-        out.append(np.median(logs[j[on[j]]], axis=0) - np.median(logs[j[off[j]]], axis=0))
-        weight.append(min(on[j].sum(), off[j].sum()))
+        j = j[on[j] | off[j]]
+        x, y = on[j].astype(float), lum[j]
+        # Only where the predicted shadow really is a shadow. Elsewhere the measured surface is not exact enough to tell.
+        r = ((x - x.mean()) * (y - y.mean())).mean() / max(x.std() * y.std(), 1e-9)
+        if r < 0.3:
+            continue
+        out.append(np.median(logs[j[x > 0]], axis=0) - np.median(logs[j[x == 0]], axis=0))
+        weight.append(min((x > 0).sum(), (x == 0).sum()) * r**4)
+    if len(out) < 4:
+        return None
     out, weight = np.array(out), np.array(weight, float)
     i = np.argsort(out.mean(1))
-    # Places that are wrongly thought to be shaded only make the difference smaller, so the upper half tells more.
     w = np.cumsum(weight[i]) / weight.sum()
-    mid = i[(w > 0.5) & (w < 0.9)]
+    mid = i[(w > 0.25) & (w < 0.8)]
     if not len(mid):
         mid = i[-1:]
     return np.exp(np.average(out[mid], axis=0, weights=weight[mid]))
