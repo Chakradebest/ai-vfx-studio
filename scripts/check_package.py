@@ -90,6 +90,26 @@ def main() -> None:
     w.stdin.flush()
     if w.wait(30) != 0:
         fail("The worker did not end cleanly")
+
+    # What Blender asks for: a video from its file to a scene, then something in it that moves.
+    def ask(name: str, q: dict, project: str = "") -> dict:
+        t, status = time.time(), tmp / f"{name}.jsonl"
+        subprocess.run([exe, "--job", name, *(["--project", project] if project else []), "--params", json.dumps(q), "--status", str(status)], env=env, cwd=tmp, timeout=1500)
+        e = json.loads(status.read_text(encoding="utf-8").splitlines()[-1])
+        if e["type"] != "result":
+            fail(f"{name}: {json.dumps(e)[:3000]}\n{(home / 'worker.log').read_text(encoding='utf-8')[-3000:]}")
+        sys.stdout.write(f"{name} for Blender: {time.time() - t:.1f} s\n")
+        sys.stdout.flush()
+        return e["result"]
+
+    if not a.exe:  # an installed copy is the same program
+        video = tmp / "crate.mp4"
+        video.write_bytes((ROOT / "examples/plaza/crate.mp4").read_bytes())
+        r = ask("track_video", {"video": str(video)})
+        d = ask("track_move", {"frame": 0, "box": [0.48, 0.55, 0.72, 0.86], "export": str(Path(r["scenes"][0]["path"]).parent)}, r["project"])["move"]
+        sys.stdout.write(json.dumps({"size": [round(v, 2) for v in d["size"]], "error_px": d["facts"]["error_px"], "still": d["facts"]["still"]}) + "\n")
+        if not d["facts"]["error_px"] or d["facts"]["error_px"] > 1 or not 0.7 < max(d["size"]) < 1.3:
+            fail(f"The moving crate was not measured well: {d['facts']}")
     g = subprocess.Popen([exe, str(p.root)], env=env)
     time.sleep(12)
     alive = g.poll() is None

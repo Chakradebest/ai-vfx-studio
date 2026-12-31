@@ -130,6 +130,13 @@ def lit():
         bpy.ops.vfxts.view(what="RENDER")
 
 
+def scroll(by):
+    """Move the panel up, as the mouse wheel does."""
+    win, area, _, ui = view()
+    with bpy.context.temp_override(window=win, area=area, region=ui):
+        bpy.ops.view2d.pan(deltax=0, deltay=-by)
+
+
 def ride():
     """A jelly over the moving crate, and a lamp in its way."""
     from mathutils import Vector
@@ -214,6 +221,8 @@ def back():
 
 
 def notes():
+    # Buttons of the VFX Studio tab in the pictures, for a window of 1280 x 720.
+    places.update(track=[893, 132], **{"import": [893, 183]}, add=[893, 327], light=[893, 421], sun=[899, 471], render=[893, 233], mark=[885, 323], kind=[930, 436], physics=[885, 555])
     with open(os.path.join(out, "places.json"), "w") as f:
         json.dump(places, f)
 
@@ -223,7 +232,7 @@ def shot(name):
 
 
 STEPS = [empty, first, panel, lambda: None, lambda: picture("2_panel"), load, *shot("3_imported"), camera, *shot("4_camera"), add, *shot("5_added"), put, *shot("6_placed"), behind, *shot("6_behind"),
-         camera, lit, *[lambda: None] * 8, lambda: picture("7_light"), ride, *shot("8_ready"), calculate, *shot("8_physics"), back, save,
+         camera, lit, *[lambda: None] * 8, lambda: picture("7_light"), ride, lambda: scroll(330), *shot("8_ready"), calculate, *shot("8_physics"), lambda: scroll(-330), back, save,
          *[f for k in range(4) for f in (lambda k=k: look(k), lambda: None, lambda k=k: picture(f"9_model{k}"))], notes]
 head = None
 

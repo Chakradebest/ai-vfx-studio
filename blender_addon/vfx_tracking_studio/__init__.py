@@ -435,7 +435,8 @@ def _poll():
     s = bpy.data.scenes.get(scene)
     if s:
         try:
-            _said = done(s, data) or ""
+            with bpy.context.temp_override(scene=s, view_layer=s.view_layers[0]):  # another scene may be open by now
+                _said = done(s, data) or ""
         except (exchange.ManifestError, RuntimeError, OSError) as e:
             _said = str(e)
     _redraw()
@@ -1617,24 +1618,35 @@ class VFXTS_PT_occlusion(bpy.types.Panel):
         big = col.column()
         big.scale_y = 1.4
         big.operator("vfxts.cut_out", icon="USER")
-        col.prop(st, "match_colors")
         if len(st.layers):
-            col.template_list("VFXTS_UL_layers", "", st, "layers", st, "active_layer", rows=3)
+            col.template_list("VFXTS_UL_layers", "", st, "layers", st, "active_layer", rows=2)
             x = st.layers[min(st.active_layer, len(st.layers) - 1)]
             if x.has_body:
                 col.prop(x, "collide")
-            if x.mode == "DISTANCE":
-                col.prop(x, "bias")
-            elif x.mode == "FRONT" and not x.has_distance:
+            if x.mode == "FRONT" and not x.has_distance:
                 col.label(text="Distance unknown: covers everything", icon="INFO")
         else:
             col.label(text="Click on a person or a thing", icon="INFO")
-        col.separator()
+
+
+class VFXTS_PT_masks(bpy.types.Panel):
+    bl_label = "Mask settings"
+    bl_parent_id = "VFXTS_PT_occlusion"
+    bl_space_type = "VIEW_3D"
+    bl_region_type = "UI"
+    bl_options = {"DEFAULT_CLOSED"}
+
+    def draw(self, context):
+        st, col = context.scene.vfxts, self.layout.column()
+        if len(st.layers):
+            x = st.layers[min(st.active_layer, len(st.layers) - 1)]
+            if x.mode == "DISTANCE":
+                col.prop(x, "bias")
+        col.prop(st, "match_colors")
         col.prop(st, "use_depth")
         if st.use_depth:
             col.prop(st, "depth_tolerance")
             col.prop(st, "depth_softness")
-        col.separator()
         col.operator("vfxts.make_holdout", icon="HOLDOUT_ON")
         col.operator("vfxts.import_part", icon="NODE_COMPOSITING", text="Create compositing setup").part = "COMPOSITE"
 
@@ -1710,7 +1722,7 @@ def _diagnostics(path):
 CLASSES = (VFXTS_Physics, VFXTS_Layer, VFXTS_State, VFXTS_OT_import_project, VFXTS_OT_import_part, VFXTS_OT_verify, VFXTS_OT_holdout, VFXTS_OT_view, VFXTS_OT_live, VFXTS_OT_place, VFXTS_OT_shadows,
            VFXTS_OT_track_video, VFXTS_FH_video, VFXTS_OT_map_scene, VFXTS_OT_cut_out, VFXTS_OT_set_floor, VFXTS_OT_set_scale, VFXTS_OT_add, VFXTS_OT_break, VFXTS_OT_unbreak,
            VFXTS_OT_paint, VFXTS_OT_aim_sun, VFXTS_OT_save_hdri, VFXTS_OT_render_video, VFXTS_OT_other_shots, VFXTS_OT_remove, VFXTS_OT_export_again, VFXTS_OT_stop, VFXTS_OT_mark_move, VFXTS_OT_object_moves, VFXTS_OT_match_light, VFXTS_OT_physics, VFXTS_OT_no_physics,
-           VFXTS_UL_layers, VFXTS_PT_main, VFXTS_PT_place, VFXTS_PT_occlusion, VFXTS_PT_moves, VFXTS_PT_physics, VFXTS_PT_light, VFXTS_PT_model, VFXTS_PT_floor, VFXTS_PT_parts, VFXTS_PT_diagnostics)
+           VFXTS_UL_layers, VFXTS_PT_main, VFXTS_PT_place, VFXTS_PT_light, VFXTS_PT_moves, VFXTS_PT_physics, VFXTS_PT_occlusion, VFXTS_PT_masks, VFXTS_PT_model, VFXTS_PT_floor, VFXTS_PT_parts, VFXTS_PT_diagnostics)
 
 
 def register():
