@@ -693,7 +693,8 @@ def export_moves(project: Project, target: Path, ctx: JobContext, layers: set | 
         ids = {d["layer"]["id"] for d in moves(project, solve.meta["id"])}
         ready = {m["id"] for m in man["masks"] if m.get("distance_source") == "movement"}
         new = {d["layer"]["id"] for d in moves(project, solve.meta["id"]) if d["layer"]["id"] not in ready or d["created"] > man["generator"]["exported"]} | (layers or set())
-        man["masks"] = [m for m in man["masks"] if m["id"] not in new]
+        here = {x.id for x in project.layers()}
+        man["masks"] = [m for m in man["masks"] if m["id"] not in new and m["id"] in here]
         man["occluders"] = [m for m in man["occluders"] if m["id"] not in ids | new]
         _export_layers(project, solve, info, pts, tmp, man, {"masks"}, first, last, exp, align, decompose_similarity(align)[0], man["distortion"]["removed_from_plate"], ctx, new)
         _write_moves(project, solve, tmp, man, first, last, exp, align)

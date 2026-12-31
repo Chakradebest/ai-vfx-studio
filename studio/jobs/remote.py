@@ -44,9 +44,9 @@ def track_video(p: Project | None, q: dict, ctx: JobContext) -> dict:
     _run(p, "import_media", {"path": str(src), "sequence_fps": float(q.get("fps") or 24)}, ctx)
     if q.get("focal_mm"):
         p.data["camera"].update(mode="approx", focal_mm=float(q["focal_mm"]))
-    _run(p, "auto", {"depth": True}, ctx)
+    _run(p, "auto", {"depth": bool(q.get("map"))}, ctx)  # only the 3D place needs it
     if len(shots.cuts_of(p)) > 1:
-        r = shots.track_shots(p, {}, ctx)
+        r = shots.track_shots(p, {"depth": bool(q.get("map"))}, ctx)
         services.apply_result(p, r)
     if q.get("map"):
         for d in shots.all_of(p):
@@ -82,6 +82,42 @@ def _flat(s, f: int, points: np.ndarray) -> np.ndarray:
     return np.clip(k.normalized_to_pixel(k.distort_normalized(k.pinhole().pixel_to_normalized(np.asarray(points, float) * size))) / size, 0, 1)
 
 
+def whole(eng, rgb: np.ndarray, x: float, y: float) -> np.ndarray:
+    """What is at a place. A click on somebody's shirt means the person, not the shirt."""
+    from studio.ai.models import is_installed
+    from studio.scene import objects
+    m = eng.predict(rgb, [[x, y, 1]], None)
+    if not is_installed("upernet-convnext-tiny"):
+        return m
+    share = services._labeller().shares(rgb, 2)
+    h, w = share.shape[1:]
+    at = share[:, min(h - 1, int(y * h)), min(w - 1, int(x * w))]
+    k = max((objects.GROUPS.index(g) for g in objects.MOBILE), key=lambda i: at[i])
+    if at[k] < 0.3:
+        return m
+    n, lab, st, _ = cv2.connectedComponentsWithStats((share[k] > 0.3).astype(np.uint8), connectivity=8)
+    one = lab[min(h - 1, int(y * h)), min(w - 1, int(x * w))]
+    if one == 0:
+        return m
+    region = lab == one
+    x0, y0, bw, bh = (int(v) for v in st[one, :4])
+    pad = 0.04
+    box = [max(0, x0 / w - pad * bw / w), max(0, y0 / h - pad * bh / h), min(1, (x0 + bw) / w + pad * bw / w), min(1, (y0 + bh) / h + pad * bh / h)]
+    ys, xs = np.nonzero(cv2.erode(region.astype(np.uint8), np.ones((3, 3), np.uint8)))
+    more = []
+    if len(xs) > 20:  # its upper and lower part too
+        for q in (0.12, 0.85):
+            row = np.quantile(ys, q)
+            i = np.flatnonzero(np.abs(ys - row) < 2)
+            more.append([float((np.median(xs[i]) + 0.5) / w), float((row + 0.5) / h), 1])
+    tries = [m, eng.predict(rgb, [[x, y, 1]], box), eng.predict(rgb, [[x, y, 1], *more], box)] + ([eng.grab(rgb, box)] if hasattr(eng, "grab") else [])
+
+    def fits(a: np.ndarray) -> float:
+        b = cv2.resize(a, (w, h), interpolation=cv2.INTER_AREA) > 127
+        return float((b & region).sum() / max(1, (b | region).sum()))
+    return max(tries, key=fits)
+
+
 def cut_out(p: Project, q: dict, ctx: JobContext) -> dict:
     """Outline what was clicked and carry it through the clip. With "layer" the click adds to an outline, or takes away from it.
 
@@ -109,7 +145,7 @@ def cut_out(p: Project, q: dict, ctx: JobContext) -> dict:
                     part = part if (part & base).astype(bool).sum() < 0.6 * (base > 127).sum() else cv2.circle(np.zeros_like(m), (int(x * m.shape[1]), int(y * m.shape[0])), m.shape[1] // 60, 255, -1)
                     m[part > 127] = 0
         else:
-            m = eng.predict(rgb, pt.tolist(), None)
+            m = whole(eng, rgb, *pt[0, :2]) if len(pt) == 1 else eng.predict(rgb, pt.tolist(), None)
             layer = p.new_layer("Cut-out")
         if not (m > 127).any():
             raise StudioError("nothing_selected", "Nothing was selected there.", "Click nearer to the middle of it.")

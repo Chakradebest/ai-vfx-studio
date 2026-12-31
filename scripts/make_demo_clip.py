@@ -3,7 +3,9 @@
 One crate stands still, then slides and turns, then stands still again. Where it really is on every frame is written to truth.json,
 together with the direction of the sun, so that the tests can measure how well the studio finds both.
 
-    blender -b --factory-startup --python scripts/make_demo_clip.py -- <folder for pictures> [test frame]
+    blender -b --factory-startup --python scripts/make_demo_clip.py -- <folder for pictures> [walker] [test frame]
+
+With "walker" somebody walks through the courtyard instead of the crate.
 """
 
 import json
@@ -16,7 +18,9 @@ import bpy
 from mathutils import Euler, Vector
 
 args = sys.argv[sys.argv.index("--") + 1:]
-FRAMES = 144
+WALKER = "walker" in args
+args = [a for a in args if a != "walker"]
+FRAMES = 120 if WALKER else 144
 bpy.ops.wm.read_factory_settings(use_empty=True)
 sc = bpy.context.scene
 random.seed(5)
@@ -161,6 +165,29 @@ for k in (-0.3, 0.3):
     strap = box("Strap", (k, 0, -0.306), (0.06, 0.665, 0.612), blue, 0, 0.004)
     strap.parent = mover
 
+if WALKER:
+    mover.location.z = -50
+    shirt, trousers, skin = material("Shirt", plaster((0.75, 0.12, 0.08))), material("Trousers", plaster((0.05, 0.07, 0.16))), material("Skin", plaster((0.72, 0.45, 0.33)))
+    walker = bpy.data.objects.new("Walker", None)
+    sc.collection.objects.link(walker)
+
+    def limb(name, a, b, r, mat, parent):
+        a, b = Vector(a), Vector(b)
+        bpy.ops.mesh.primitive_uv_sphere_add(radius=1, segments=24, ring_count=16, location=(0, 0, 0))
+        o = bpy.context.object
+        for v in o.data.vertices:  # a capsule from a to b, with its origin in a
+            z = v.co.z
+            v.co = Vector((v.co.x * r, v.co.y * r, z * r + ((b - a).length if z < 0 else 0) * -1))
+        o.name, o.location, o.parent = name, a, parent
+        o.data.materials.append(mat)
+        bpy.ops.object.shade_smooth()
+        return o
+
+    limb("Body", (0, 0, 1.36), (0, 0, 0.98), 0.17, shirt, walker)
+    limb("Head", (0, 0, 1.66), (0, 0, 1.62), 0.11, skin, walker)
+    legs = [limb("Leg", (0, y, 0.92), (0, y, 0.085), 0.085, trousers, walker) for y in (-0.1, 0.1)]
+    arms = [limb("Arm", (0, y, 1.36), (0, y, 0.82), 0.052, shirt, walker) for y in (-0.23, 0.23)]
+
 sun = bpy.data.objects.new("Sun", bpy.data.lights.new("Sun", "SUN"))
 sun.data.energy, sun.data.angle, sun.data.color, sun.rotation_euler = 4.2, 0.02, (1, 0.93, 0.82), (0.75, 0.12, 0.65)
 sc.collection.objects.link(sun)
@@ -181,10 +208,20 @@ for f in range(1, FRAMES + 1):  # a person walking sideways: steps, small turns 
                           0.20 - 0.40 * s + 0.012 * math.sin(2.7 * t) + 0.004 * math.sin(8.3 * t))
     g = min(1.0, max(0.0, (f - 36) / 84))
     g = g * g * (3 - 2 * g)
-    mover.location = (-2.5 + 4.7 * g, 2.4 - 0.9 * math.sin(math.pi * g) - 0.3 * g, 0.306)
+    if not WALKER:
+        mover.location = (-2.5 + 4.7 * g, 2.4 - 0.9 * math.sin(math.pi * g) - 0.3 * g, 0.306)
     mover.rotation_euler = (0, 0, 0.35 - 1.5 * g)
     mover.keyframe_insert("location", frame=f)
     mover.keyframe_insert("rotation_euler", frame=f)
+    if WALKER:
+        walker.location = (3.4 - 5.2 * s, 1.0 + 0.5 * math.sin(3 * s), 0)
+        walker.rotation_euler = (0, 0, math.pi)
+        walker.keyframe_insert("location", frame=f)
+        walker.keyframe_insert("rotation_euler", frame=f)
+        a = 0.45 * math.sin(2 * math.pi * 0.95 * t)
+        for o, k in ((legs[0], 1), (legs[1], -1), (arms[0], -0.8), (arms[1], 0.8)):
+            o.rotation_euler = (0, k * a, 0)
+            o.keyframe_insert("rotation_euler", frame=f)
     cam.keyframe_insert("location", frame=f)
     cam.keyframe_insert("rotation_euler", frame=f)
 
@@ -212,7 +249,7 @@ truth = {"frames": [], "box": [], "camera": [], "box_size": [0.95, 0.65, 0.6]}
 for f in range(1, FRAMES + 1):
     sc.frame_set(f)
     truth["frames"].append(f)
-    truth["box"].append([list(q) for q in mover.matrix_world])
+    truth["box"].append([list(q) for q in (walker if WALKER else mover).matrix_world])
     truth["camera"].append([list(q) for q in cam.matrix_world])
 truth["to_sun"] = list(sun.matrix_world.to_3x3() @ Vector((0, 0, 1)))
 os.makedirs(args[0], exist_ok=True)

@@ -43,15 +43,15 @@ def stand(info: dict, solve: Solve, alignment: np.ndarray, frames: np.ndarray, m
             keep[0] = False
             m = keep[lab].astype(np.uint8) * 255
             b = box_of(m)
-        whole = b[3] < m.shape[0] - 3
+        whole = b[3] < m.shape[0] - 3 and b[0] > 2 and b[2] < m.shape[1] - 3
         rows = np.linspace(b[1], b[3], PARTS + 1)
         cut = []
         for a, z in zip(rows[:-1], rows[1:]):
             x = np.flatnonzero((m[int(a):max(int(a) + 1, int(np.ceil(z)))] > 127).any(0))
             cut.append((np.percentile(x, 4), np.percentile(x, 96) + 1) if len(x) else (np.nan, np.nan))
-        low = m[int(b[3] - max(2, 0.05 * (b[3] - b[1]))):b[3]] > 127
-        x = np.flatnonzero(low.any(0))
-        q = np.array([[(x[0] + x[-1] + 1) / 2, b[3]], *([(u, y) for (u, _), y in zip(cut, (rows[:-1] + rows[1:]) / 2)]), *([(v, y) for (_, v), y in zip(cut, (rows[:-1] + rows[1:]) / 2)]),
+        # The feet swing back and forth, the upper body does not. So it says where somebody is from left to right, the feet how far away.
+        upper = [(u + v) / 2 for u, v in cut[2:PARTS // 2 + 1] if np.isfinite(u)]
+        q = np.array([[np.median(upper) if upper else (b[0] + b[2]) / 2, b[3]], *([(u, y) for (u, _), y in zip(cut, (rows[:-1] + rows[1:]) / 2)]), *([(v, y) for (_, v), y in zip(cut, (rows[:-1] + rows[1:]) / 2)]),
                       [(b[0] + b[2]) / 2, b[1]]], float) * w / m.shape[1]
         n = pinhole(solve, np.full(len(q), i), np.nan_to_num(q))
         ray = np.concatenate([n, np.ones((len(n), 1))], 1) @ r[i]
@@ -64,8 +64,7 @@ def stand(info: dict, solve: Solve, alignment: np.ndarray, frames: np.ndarray, m
     ok = np.isfinite(foot).all(1)
     if ok.sum() < 5:
         return None
-    foot = np.stack([np.interp(fs, fs[ok], foot[ok, k]) for k in range(3)], 1)
-    foot = gaussian_filter1d(median_filter(foot, (7, 1), mode="nearest"), 2.0, axis=0, mode="nearest")
+    foot = _along(fs, fs[ok], foot[ok])
     mid, half, high = np.full((len(fs), PARTS, 3), np.nan), np.full((len(fs), PARTS), np.nan), np.zeros(len(fs))
     away = np.empty(len(fs))
     for j, (_, i, ray, _, has) in enumerate(seen):
@@ -99,6 +98,21 @@ def stand(info: dict, solve: Solve, alignment: np.ndarray, frames: np.ndarray, m
     turn = np.unwrap(np.arctan2(eyes[[s[1] for s in seen], 1] - foot[:, 1], eyes[[s[1] for s in seen], 0] - foot[:, 0]))
     return {"frames": fs, "foot": foot, "middle": foot[:, None] + offset, "half": np.stack([np.minimum(wide, 0.13 * tall), wide, np.full(PARTS, tall / PARTS / 2)], 1),
             "turn": gaussian_filter1d(turn, 2, mode="nearest"), "tall": tall, "away": away}
+
+
+def _along(at: np.ndarray, known: np.ndarray, p: np.ndarray) -> np.ndarray:
+    """A calm path through known places. Who walks out of the picture keeps going the same way."""
+    p = gaussian_filter1d(median_filter(p, (7, 1), mode="nearest"), 4.0, axis=0, mode="nearest") if len(p) > 8 else p
+    out = np.stack([np.interp(at, known, p[:, k]) for k in range(3)], 1)
+    n = min(12, len(known))
+    for side, part in ((at < known[0], slice(0, n)), (at > known[-1], slice(-n, None))):
+        if side.any() and n >= 6:
+            x, y = known[part].astype(float), p[part]
+            v = ((x - x.mean())[:, None] * (y - y.mean(0))).sum(0) / ((x - x.mean()) ** 2).sum()
+            end = known[0] if side[0] else known[-1]
+            e = p[0] if side[0] else p[-1]
+            out[side, :2] = (e + v * np.clip(at[side] - end, -20, 20)[:, None])[:, :2]
+    return out
 
 
 def solver_distance(d: dict, solve: Solve, alignment: np.ndarray) -> np.ndarray:
