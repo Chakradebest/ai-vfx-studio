@@ -306,11 +306,24 @@ def place(context, ob, origin, direction):
     solid = model.hit(context, origin, direction)
     if solid:
         position, normal, kind, sure = solid[0], surface.level(solid[1]), "model", True
+        if abs(normal[2]) < 0.35:  # the measured wall is a little uneven, the real one stands upright
+            normal = np.array([normal[0], normal[1], 0.0]) / np.hypot(normal[0], normal[1])
     else:
         found = surface.surface_at(xyz, origin, direction, has_floor(man))
         if found is None:
             return None
         position, normal, kind, sure = found
+    steep = abs(normal[2]) < 0.5 and kind != "point"
+    if "vfxts_base" in ob:  # added with a click: it turns to the camera on the ground, and hangs flat on a wall
+        r = np.array(ob["vfxts_base"]).reshape(3, 3)
+        f = np.array(normal if steep else np.array(origin) - position, float)
+        f[2] = 0
+        f /= max(np.linalg.norm(f), 1e-9)
+        look = np.stack([np.cross([0, 0, 1.0], f) * -1, -f, [0, 0, 1.0]], 1)  # its front, -Y, looks along f
+        look[:, 0] = np.cross(look[:, 1], look[:, 2])
+        s = ob.scale.copy()
+        ob.matrix_world = Matrix.LocRotScale(ob.matrix_world.translation, Matrix((look @ r).tolist()).to_quaternion(), s)
+        context.view_layer.update()
     # Scenes without a measured scale can be tiny or huge. An object that would fill the view is made a sensible size.
     size, away = max(ob.dimensions), float(np.linalg.norm(position - np.array(origin)))
     if size > 0.45 * away or (0 < size < 0.004 * away):

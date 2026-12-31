@@ -52,7 +52,7 @@ class Job:
         os.close(fd)
         env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "PYTHONHOME", "PYTHONNOUSERSITE")}  # Blender's Python is not the studio's
         flags = {"creationflags": subprocess.CREATE_NO_WINDOW} if sys.platform == "win32" else {}
-        self.p = subprocess.Popen([*command(), "--job", name, "--project", project, "--params", json.dumps(params), "--status", self.status],
+        self.p = subprocess.Popen([*command(), "--job", name, *(["--project", project] if project else []), "--params", json.dumps(params), "--status", self.status],
                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=env, **flags)
         self.text, self.fraction = "Starting the studio", 0.0
         self._at = 0

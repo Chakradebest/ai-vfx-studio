@@ -9,7 +9,7 @@ import bpy
 import numpy as np
 from mathutils import Matrix, Vector
 
-from . import compat, importer, model, moves
+from . import compat, importer, model, moves, people, rubble
 
 KINDS = [("SOLID", "Solid", "Falls, stands and can be knocked over"), ("JELLY", "Jelly", "Like solid, and it wobbles"),
          ("FIXED", "Fixed", "Never moves, but others bump into it"), ("NONE", "No physics", "Others pass through it")]
@@ -21,7 +21,7 @@ KEYS = ("Lean X", "Lean Y", "Squash", "Foot")
 
 def own(scene):
     """The user's meshes, without helpers of this add-on."""
-    return [o for o in scene.objects if o.type == "MESH" and importer.TAG not in o and not o.get("vfxts_core") and not o.is_shadow_catcher and not o.is_holdout and o.visible_get()]
+    return [o for o in scene.objects if o.type == "MESH" and importer.TAG not in o and not o.get("vfxts_core") and rubble.KEY not in o and not o.is_shadow_catcher and not o.is_holdout and o.visible_get()]
 
 
 def _size(ob):
@@ -75,7 +75,8 @@ def _body(ob, kind, shape, moving=False, mass=1.0, friction=0.8, margin=0.0):
     r = ob.rigid_body
     r.type, r.collision_shape = kind, shape
     r.mesh_source = "BASE" if ob.data.shape_keys is None and not ob.modifiers else "DEFORM"
-    r.kinematic, r.mass, r.friction, r.restitution = moving, max(mass, 1e-3), friction, 0.05
+    # Blender multiplies the bounce of both. So real things have all of it, and each object of the user says how much it bounces.
+    r.kinematic, r.mass, r.friction, r.restitution = moving, max(mass, 1e-3), friction, 1.0 if kind == "PASSIVE" else 0.05
     r.use_margin, r.collision_margin = True, margin
     r.linear_damping, r.angular_damping = 0.02, 0.08
     return r
@@ -201,15 +202,25 @@ def clear(scene, forget=True):
             me = o.data
             bpy.data.objects.remove(o)
             bpy.data.meshes.remove(me)
-        elif o.rigid_body is not None and (o.get("vfxts_body") or importer.TAG in o):
+        elif o.rigid_body is not None and (o.get("vfxts_body") or importer.TAG in o or rubble.KEY in o):
             with bpy.context.temp_override(object=o, active_object=o, selected_objects=[o], selected_editable_objects=[o]):
                 bpy.ops.rigidbody.object_remove()
             o.pop("vfxts_body", None)
+            if rubble.KEY in o:
+                _forget_keys(o)
     ground = next((o for o in scene.objects if str(o.get(importer.TAG, "")).endswith(":physics-ground")), None)
     if ground and forget:
         bpy.data.objects.remove(ground)
     if forget:
         scene.frame_set(scene.frame_start)
+
+
+def _forget_keys(ob):
+    """Keyframes of a body that is gone."""
+    if ob.animation_data and ob.animation_data.action:
+        f = compat._fcurves(ob, ob.animation_data.action)
+        for c in [c for c in f if c.data_path.startswith("rigid_body")]:
+            f.remove(c)
 
 
 def _drop_keys(ob):
@@ -236,7 +247,8 @@ def setup(context, man):
     context.view_layer.update()
     mine = [o for o in own(scene) if o.vfxts_physics.kind != "NONE"]
     real = moves.objects(scene)
-    if not mine:
+    broken = rubble.objects(scene)
+    if not mine and not broken:
         return [], []
     if scene.rigidbody_world is None:
         with context.temp_override(scene=scene):
@@ -269,12 +281,24 @@ def setup(context, man):
             r.angular_damping, r.linear_damping = 0.6, 0.05
         if not fixed:
             r.use_deactivation = True
-            r.use_start_deactivated = False
+            r.use_start_deactivated = s.wait
+            r.restitution = s.bounce
         body["vfxts_body"] = True
     for o in real:
         lo, hi = _size(o)
         _body(o, "PASSIVE", "CONVEX_HULL", moving=True, friction=1.0, margin=0.001 * float((hi - lo).max()))
+    solid = {x.layer_id for x in scene.vfxts.layers if x.collide}
+    for o in people.objects(scene):
+        if o.get("vfxts_layer") in solid:
+            _body(o, "PASSIVE", "BOX", moving=True, friction=0.6)
+    pits = [o for o in broken if o[rubble.KEY] == "pit"]
+    for p in pits:
+        r = p["vfxts_radius"]
+        c = np.array(p.matrix_world.translation)
+        spots.append((c - r, c + np.array([r, r, 0.2 * r])))
     g = _ground(scene, man, spots)
+    if g is None and pits:
+        g = tuple(pits[0].matrix_world.translation), tuple(pits[0].matrix_world.to_3x3() @ Vector((0, 0, 1)))
     if g:
         me = bpy.data.meshes.new("Ground for physics")
         far = 200 * max(float((b - a).max()) for a, b in spots)
@@ -286,11 +310,21 @@ def setup(context, man):
         at, n = Vector(g[0]), Vector(g[1]).normalized()
         mid = np.mean([(a + b) / 2 for a, b in spots], 0)
         at = Vector((mid[0], mid[1], at.z - (n.x * (mid[0] - at.x) + n.y * (mid[1] - at.y)) / n.z))
-        ob.matrix_world = Matrix.LocRotScale(at - n * thick, Vector((0, 0, 1)).rotation_difference(n), None)
+        if pits:
+            at = Vector(pits[0].matrix_world.translation)  # exactly where it breaks
+            verts, faces = rubble.holed(at, n, far, pits)
+            old, ob.data = ob.data, bpy.data.meshes.new("Ground for physics")
+            bpy.data.meshes.remove(old)
+            ob.data.from_pydata(verts, [], faces)
+            ob.matrix_world = Matrix.LocRotScale(at, Vector((0, 0, 1)).rotation_difference(n), None)
+        else:
+            ob.matrix_world = Matrix.LocRotScale(at - n * thick, Vector((0, 0, 1)).rotation_difference(n), None)
         ob.hide_render = True
         ob.display_type = "BOUNDS"
         ob.hide_set(True)
-        _body(ob, "PASSIVE", "BOX", friction=1.0)
+        _body(ob, "PASSIVE", "MESH" if pits else "BOX", friction=1.0)
+    if broken:
+        rubble.bodies(scene, _body)
     lo, hi = np.min([a for a, _ in spots], 0), np.max([b for _, b in spots], 0)
     reach = 12 * max(float((b - a).max()) for a, b in spots)
     for o in model.objects(scene):  # walls, furniture and roofs around the action
@@ -307,7 +341,7 @@ def bake(context, man, progress=lambda f: None):
     scene = context.scene
     now = scene.frame_current
     mine, bodies = setup(context, man)
-    if not mine:
+    if not mine and not rubble.objects(scene):
         return None
     for ob, core in bodies:
         con = ob.constraints.new("CHILD_OF")
